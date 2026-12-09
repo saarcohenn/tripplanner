@@ -77,6 +77,9 @@ export default function DayMap({ stops, gmapsKey, theme, selectedKey, onSelect, 
             colorScheme={theme === "dark" ? ColorScheme.DARK : ColorScheme.LIGHT}
             disableDefaultUI
             zoomControl
+            // On a phone, Google's zoom buttons at the 44px touch-target size, as on the
+            // Places map (its default is 40px); desktop keeps Google's default.
+            controlSize={window.matchMedia("(max-width: 768px)").matches ? 44 : undefined}
             styles={[
               { featureType: "poi", stylers: [{ visibility: "off" }] },
               { featureType: "transit", elementType: "labels.icon", stylers: [{ visibility: "off" }] },

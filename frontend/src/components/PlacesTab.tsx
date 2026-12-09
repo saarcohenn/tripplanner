@@ -623,7 +623,8 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
                 <div className="pcard-body">
                   <div className="row spread">
                     <strong dir="auto">{p.name}</strong>
-                    <a href={gmapsLink(p)} target="_blank" rel="noreferrer" title="Open in Google Maps"
+                    <a className="pcard-map" href={gmapsLink(p)} target="_blank" rel="noreferrer" title="Open in Google Maps"
+                      aria-label={`Open ${p.name} in Google Maps`}
                       onClick={(e) => e.stopPropagation()}><MapIcon size={15} /></a>
                   </div>
                   {/* Notes were read-only, and the only icon marked AI-extracted ones — so a note

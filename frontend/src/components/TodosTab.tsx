@@ -43,10 +43,13 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
       // out as "task on top, its category and date underneath" without the optional AI mark
       // shifting anything.
       <div className={`todo${t.done ? " done" : ""}`} key={t.id}>
-        <span className="todo-lead">
-          <input type="checkbox" checked={!!t.done} onChange={() => patch(t, { done: t.done ? 0 : 1 })} />
+        {/* A label, so the 44px hit area drawn around the checkbox on phones (styles.css)
+            toggles it. Named on the input itself: the label's only content is the AI mark. */}
+        <label className="todo-lead">
+          <input type="checkbox" checked={!!t.done} aria-label={`Mark "${t.text}" done`}
+            onChange={() => patch(t, { done: t.done ? 0 : 1 })} />
           {t.source === "ai" && <Sparkles size={11} className="ai-mark" aria-label="Extracted by AI from your conversation" />}
-        </span>
+        </label>
 
         {/* Plain text until you ask to edit it: an input can only ever show one clipped line,
             and the task is the one thing in the row that has to be readable in full. */}

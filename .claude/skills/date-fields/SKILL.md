@@ -41,9 +41,11 @@ single mode: one month grid, no night count, first click commits and closes.
 ```
 
 `months` is a ceiling, not a promise: the component drops to one grid below
-`TWO_MONTH_MIN` (520px), where two 7-column grids genuinely don't fit. Don't
-add a media query for this — how many months fit is about the calendar's width,
-not the viewport's shape, and the component already owns it.
+`TWO_MONTH_MIN` (700px), where two 7-column grids of 44px phone day cells
+genuinely don't fit. Don't add a media query for this — how many months fit is
+about the calendar's width, not the viewport's shape, and the component already
+owns it. (The cells are 44px touch targets up to 768px and 32px above; if either
+size changes, change `TWO_MONTH_MIN` with it.)
 
 ```tsx
 <DatePicker
@@ -134,4 +136,9 @@ Two rules about the calendar specifically:
   animations (giving each its own stacking context), either of which would
   swallow an absolutely-positioned calendar.
 - **Placement is fit-based, not breakpoint-based.** It flips left of the field
-  or above it as needed, and closes if its field scrolls out of view.
+  or above it as needed, and closes if its field scrolls out of view. Where it
+  fits on neither side (a short phone with the field mid-screen), it scrolls
+  the field just far enough to open below it, or above it at the end of a page,
+  rather than cover the field; only as it opens, so it never fights the user's
+  own scrolling. It measures itself by layout size (`offsetHeight`), not
+  `getBoundingClientRect`, which catches it mid entrance animation.

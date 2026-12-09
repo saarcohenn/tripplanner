@@ -142,6 +142,9 @@
      amounts use tabular figures so columns of them line up like a printed timetable. */
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  /* The smallest thing a finger can reliably hit (Apple's 44pt). Phones only; see the
+     touch-target block at the end of this file. */
+  --tap: 44px;
 }
 
 * { box-sizing: border-box; }
@@ -374,6 +377,9 @@ body {
    viewport's, so the ticket holds its proportions wherever it's placed. */
 .bp-wrap { width: min(100%, 720px); margin: 2px auto 16px; }
 .bp-deck {
+  /* BoardingPass sets --count (passes) and --behind (passes peeking out behind the front
+     one, two at most); the geometry is all here, so each breakpoint can have its own. */
+  --rows: calc(1 + 0.1 * var(--behind, 0));
   position: relative;
   padding-top: calc(38.2% * var(--rows, 1));
   container-type: inline-size;
@@ -387,6 +393,10 @@ body {
   background: var(--card); border: 1px solid var(--border); border-radius: 16px;
   box-shadow: var(--shadow-lg);
   transform-origin: top center;
+  /* Stacked: each pass behind sits 10% of a pass lower and 5% smaller (--depth is its
+     distance from the front). Spread: 52% of a pass apart in itinerary order (--i), which
+     clears the route row. */
+  transform: translateY(calc(var(--depth, 0) * 10%)) scale(calc(1 - var(--depth, 0) * 0.05));
   transition: transform 0.55s var(--ease-out), opacity 0.35s var(--ease),
               box-shadow 0.25s var(--ease), border-color 0.25s var(--ease);
 }
@@ -395,6 +405,8 @@ body {
   content: ""; position: absolute; inset: 0 0 auto 0; height: 3px;
   background: var(--bp-fg); z-index: 3;
 }
+.bp-deck.spread { --rows: calc(1 + 0.52 * (var(--count, 1) - 1)); }
+.bp-deck.spread .bp-pass { transform: translateY(calc(var(--i, 0) * 52%)); }
 .bp-pass.front:hover { border-color: var(--bp-fg); }
 /* Landmark photo from the destination country, washed out and fading in from the right. */
 .bp-art {
@@ -508,21 +520,53 @@ body {
 .bp-dot:hover:not(:disabled) { background: var(--muted); box-shadow: none; transform: none; }
 .bp-dot.on { width: 20px; background: var(--text); }
 
-/* Phones get a square ticket with the stub torn off the bottom instead of the side. */
+/* Phones get a compact ticket, exactly as tall as what's printed on it, with the stub torn
+   off the bottom instead of the side.
+
+   The passes are in flow rather than absolutely positioned: they share one grid cell, so the
+   deck is as tall as the tallest pass and every pass is stretched to match. Transforms only
+   move them visually, so the edges peeking out behind the front pass get their room as
+   padding: --bp-peek per pass behind. */
 @media (max-width: 700px) {
   .bp-wrap { margin-bottom: 12px; }
-  .bp-deck { padding-top: calc(100% * var(--rows, 1)); }
-  .bp-pass { flex-direction: column; border-radius: 14px; }
-  .bp-main { padding: 5cqw 5.5cqw; }
+  .bp-deck {
+    --bp-peek: 12px;
+    display: grid; padding-top: 0;
+    padding-bottom: calc(var(--bp-peek) * var(--behind, 0));
+    transition: padding-bottom 0.55s var(--ease-out);
+  }
+  /* Spread: each pass shows its head and route, and the next one covers it from just below
+     the dashed rule (43% of a pass) and above the fact labels (47%), at every phone width.
+     A pass here is only as tall as its content, so the deck's room for the cascade comes
+     from BoardingPass measuring it into --bp-h. */
+  .bp-deck.spread {
+    --rows: calc(1 + 0.46 * (var(--count, 1) - 1));
+    padding-bottom: calc(var(--bp-h, 0px) * (var(--rows) - 1));
+  }
+  .bp-deck.spread .bp-pass { transform: translateY(calc(var(--i, 0) * 46%)); }
+  .bp-pass {
+    position: relative; grid-area: 1 / 1; height: auto;
+    flex-direction: column; border-radius: 14px;
+    /* The 5% cancels the scale's shrink, so each pass behind shows exactly --bp-peek. */
+    transform: translateY(calc(var(--depth, 0) * (5% + var(--bp-peek)))) scale(calc(1 - var(--depth, 0) * 0.05));
+  }
+  .bp-main { flex: 0 0 auto; padding: 5cqw 5.5cqw; }
   .bp-brand, .bp-seq, .bp-fact-label, .bp-stub-label { font-size: clamp(9px, 2.7cqw, 12px); }
   .bp-code { font-size: clamp(26px, 11cqw, 46px); }
   .bp-city { font-size: clamp(11px, 3.4cqw, 15px); margin-top: 1cqw; }
   .bp-route { gap: 3cqw; margin-top: 4cqw; }
   .bp-path { padding-bottom: 4cqw; }
-  .bp-facts { gap: 1cqw 6cqw; padding-top: 3cqw; }
+  /* One line of facts, so every pass in a deck is the same height and none is stretched to a
+     taller neighbour's. The date and the stay are short and always print in full; only the
+     last fact (the city list, or home) gives way, ellipsized if it must. */
+  .bp-facts { flex-wrap: nowrap; gap: 1cqw 6cqw; padding-top: 3cqw; }
+  .bp-fact { flex: 0 0 auto; }
+  .bp-fact:last-child { flex: 1 1 auto; }
   .bp-fact-value { font-size: clamp(12px, 3.6cqw, 16px); }
+  /* Sized by its content; if a pass is ever stretched, the stub takes the slack, so the gap
+     never opens mid-ticket. */
   .bp-stub {
-    flex: 0 0 26%; width: auto; flex-direction: row; justify-content: space-between;
+    flex: 1 0 auto; width: auto; flex-direction: row; justify-content: space-between;
     padding: 3cqw 5.5cqw; border-left: none; border-top: 2px dashed var(--border-strong);
   }
   .bp-stub::before, .bp-stub::after { top: -8px; bottom: auto; }
@@ -967,7 +1011,9 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
 .leg-pin-label::before { display: none !important; }
 .place-card-notes { font-size: 12px; opacity: 0.8; margin: 2px 0; }
 .search-row { display: flex; gap: 6px; }
-.search-row input { flex: 1; }
+/* min-width 0, or the field won't shrink below its default width and pushes Search off a
+   320px screen. */
+.search-row input { flex: 1; min-width: 0; }
 .result {
   display: block; width: 100%; text-align: left; margin-top: 8px;
   font-size: 12px; white-space: normal; box-shadow: var(--shadow); border-color: var(--border);
@@ -1711,8 +1757,10 @@ input.subtle:hover, input.subtle:focus, select.subtle:hover, select.subtle:focus
 .budget-fill { height: 100%; background: var(--meter); border-radius: 999px; transition: width 0.3s; min-width: 0; }
 .budget-fill.over { background: var(--danger); }
 .over-text { color: var(--danger); }
+/* Columns are at least 300px, or the full width where that's less (a 320px phone), so the one
+   column never runs off the card. */
 .exp-breakdowns {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px 28px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px 28px;
   background: var(--card); border: 1px solid var(--border); border-radius: 14px;
   box-shadow: var(--shadow); padding: 14px 20px 18px;
 }
@@ -2214,9 +2262,10 @@ svg.lucide { flex: 0 0 auto; vertical-align: -0.15em; }
 .drp-day.to { border-radius: 0 8px 8px 0; }
 .drp-day.sel:hover:not(:disabled) { background: var(--selected-hover); }
 
-/* No mobile overrides for the picker: how many month grids fit is a question about the
-   calendar's own width, not the viewport's shape, so the component decides it (see
-   TWO_MONTH_MIN). The old rules here hid the second month below 768px — which also hid it
+/* No mobile overrides for how many months show: how many month grids fit is a question
+   about the calendar's own width, not the viewport's shape, so the component decides it (see
+   TWO_MONTH_MIN, which is sized for the 44px phone day cells set in the touch-target block at
+   the end of this file). The old rules here hid the second month below 768px — which also hid it
    on any desktop window narrower than that — and pinned the popover to both edges, which
    since it became a fixed-position portal stretched it instead of sizing it to content. */
 
@@ -2251,7 +2300,8 @@ svg.lucide { flex: 0 0 auto; vertical-align: -0.15em; }
 
 /* ---------- reduced motion ----------
    Nothing above is load-bearing, so honour the OS setting by collapsing every animation
-   and transition to effectively instant. Kept last so it wins on specificity ties. */
+   and transition to effectively instant. Every rule here is !important, so it wins wherever
+   it sits in the file. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -2379,3 +2429,173 @@ svg.lucide { flex: 0 0 auto; vertical-align: -0.15em; }
 .ks-swatch { display: flex; gap: 10px; align-items: center; margin: 0; font-size: 12px; }
 .ks-chip { width: 36px; height: 36px; flex: 0 0 auto; border-radius: 10px; border: 1px solid var(--border-strong); }
 .ks-day { max-width: 560px; }
+
+/* ---------- touch targets (phones) ----------
+   Keep this block the last one in the file. Most of its rules override a rule of the same
+   specificity further up (.icon-btn, .sidebar, .drp-field, .time-field, .day-chip, ...) and
+   win only by coming after it, so anything appended below can quietly undo them.
+
+   On a phone, everything a finger presses is at least --tap (44px) each way: Apple's minimum,
+   and what the canvas draws. Three ways to get there, in order of preference:
+     1. The control grows. Fields, text buttons and full-width rows get min-height; icon
+        buttons become 44px squares with the glyph centred, so what you see is what you hit.
+     2. Only the hit area grows. Where a 44px box would wreck a dense row (the plan row's info
+        and drag handles, the todo checkbox and its edit and delete buttons), an invisible
+        ::after takes the tap and the row keeps that much room clear around it.
+     3. Neither. Links inside a sentence, the map's attribution and pins, and the pass dots
+        (the arrows either side do the same job) are WCAG 2.5.8's inline and equivalent
+        exceptions.
+   Scoped to the phone layout's own breakpoint, not (pointer: coarse), so a narrow desktop
+   window (how /?kitchen gets checked at 390px) shows exactly what a phone does. Sizes only:
+   nothing here changes a colour. */
+@media (max-width: 768px) {
+  /* 1. The floor, at zero specificity: a component that sizes itself on purpose still wins,
+     so the rules below only have to catch the ones that size themselves too small. */
+  :where(button, select, textarea, input:not([type="checkbox"], [type="radio"]),
+    label:has(> input[type="checkbox"]), details > summary) { min-height: var(--tap); }
+  :where(details > summary) { padding-block: 13px; }
+
+  /* Icon buttons: a 44px square with the glyph centred in it. */
+  .icon-btn, .icon-edit, .icon-del, .trip-del, .day-nav-arrow, .drp-nav, .bp-arrow,
+  .notif-bell, .theme-toggle, .sidebar-logout, .drawer-back, .rail-stub-btn, .map-tool-btn,
+  .chat-input .icon-btn {
+    width: var(--tap); height: var(--tap); padding: 0; justify-content: center;
+  }
+  .notif-bell, .theme-toggle, .drawer-back { display: inline-flex; align-items: center; }
+
+  /* Top bar: the canvas's 48px row, the two tools flush against the right edge. */
+  .sidebar {
+    min-height: 48px; padding: 2px 4px 2px 16px; padding-top: calc(2px + env(safe-area-inset-top));
+  }
+  .sidebar-tools { gap: 0; }
+  .sidebar-tools svg { width: 20px; height: 20px; }
+  .notif-badge { top: 6px; right: 6px; }
+  .notif-panel { top: calc(var(--tap) + 4px); right: 0; }
+
+  /* Full-width rows already get the floor; this one wraps, so centre its line in the extra. */
+  .day-exp-head { align-content: center; }
+  .leg-drag-handle { width: var(--tap); padding: 0; justify-content: center; }
+
+  /* Time fields: the wrapper is the field, so the input fills its full height and the whole
+     44px box takes the tap rather than a 20px line of digits in the middle of it. */
+  .time-field, .item-edit-top .time-field { min-height: var(--tap); padding-block: 0; }
+  .time-field input[type="time"] { min-height: 0; height: var(--tap); margin-block: -1px; }
+
+  /* Date fields: the ✕ that clears one gets the field's full height and 44px of its end,
+     taking over the gap and the right padding so the dates lose only 6px. */
+  .drp-field { padding-block: 0; }
+  .drp-clear {
+    align-self: stretch; display: inline-flex; align-items: center; justify-content: center;
+    width: var(--tap); margin: -1px -12px -1px -10px; padding: 0;
+  }
+  /* 44px day cells. One month is 334px wide; on a 320px phone the cells give a little rather
+     than the calendar running off the screen. DateRangePicker's TWO_MONTH_MIN is sized for
+     these cells, so keep the two in step. */
+  .drp-pop { max-width: calc(100vw - 24px); }
+  .drp-weekdays, .drp-grid { grid-template-columns: repeat(7, minmax(0, var(--tap))); }
+  .drp-day { height: var(--tap); }
+
+  /* Todos. The checkbox stays 17px and its label carries a 44px hit area centred on it, which
+     the checkbox's own margins and the 10px column gap keep clear of the task's text. The edit
+     and delete buttons keep their 32px look in the 44px meta row, each hit area reaching out
+     to 44 (the first into the column gap, the second into the card's padding), so the date
+     beside them keeps the width it has today. */
+  .todo .todo-lead { position: relative; min-height: 0; }
+  .todo-lead::after {
+    content: ""; position: absolute; left: 50%; top: 50%;
+    width: var(--tap); height: var(--tap); transform: translate(-50%, -50%);
+  }
+  /* As tall as the 44px fields beside it, so the buttons centre on their line, not its top. */
+  .todo .todo-actions { min-height: var(--tap); }
+  .todo .todo-actions > * { position: relative; width: 32px; height: 32px; min-height: 0; }
+  .todo .todo-actions > :first-child::after { content: ""; position: absolute; inset: -6px -2px -6px -10px; }
+  .todo .todo-actions > :last-child::after { content: ""; position: absolute; inset: -6px -12px -6px 0; }
+  /* In the stacked phone row the ✕'s 44px costs the date 6px, won back from the gap and the
+     field's left padding, so "Dec 10, 2026" still fits at 390px. Where it can't (375px and
+     down, where it was already cut to "Dec 1…"), the date takes its own line instead of
+     being truncated. Above 700px the row is one line with room to spare. */
+  @media (max-width: 700px) {
+    .todo .todo-meta { flex-wrap: wrap; gap: 6px 4px; }
+    .todo .todo-meta .drp { flex: 1 1 132px; }
+    .todo-meta .drp-field { padding-left: 8px; }
+  }
+
+  /* Plan rows: every row is at least 44px, so the 26px info button's 44px hit area fits inside
+     its own row and never overlaps the next one's. */
+  .plan-row .item { min-height: var(--tap); }
+  .item .item-info, .item-end .item-info { min-height: 0; }
+  .item-info::after {
+    content: ""; position: absolute; left: 50%; top: 50%;
+    width: var(--tap); height: var(--tap); transform: translate(-50%, -50%);
+  }
+  /* In edit mode both handles line up with the middle of the first 44px line of controls. */
+  .item:has(.item-edit) .item-info { margin-top: 9px; }
+  .item-drag { position: relative; min-height: 0; }
+  .item:has(.item-edit) .item-drag { margin-top: 15px; }
+  .item-drag::after { content: ""; position: absolute; inset: -15px -8px -15px -14px; }
+
+  /* Exceptions. A date that's a link inside a sentence keeps the sentence's line height, and
+     its hit area reaches up and down only until it meets the next one's: 8px between day notes,
+     which sit 31px apart, and 13px inside an alert card, which has room to spare. The pass dots
+     are a picture of where you are, with the 44px arrows either side doing the moving. */
+  .alert-date { min-height: 0; padding-block: 8px; margin-block: -8px; }
+  .alert .alert-date { padding-block: 13px; margin-block: -13px; }
+  .bp-dots { pointer-events: none; }
+  .bp-dot { min-height: 0; }
+
+  /* Boarding-pass controls, as the canvas draws them. Wraps rather than overflows on a 320px
+     phone with seven or more passes. */
+  .bp-controls { gap: 2px; flex-wrap: wrap; }
+  .bp-arrow svg { width: 20px; height: 20px; }
+  .bp-spread { min-height: var(--tap); padding: 0 12px; margin-left: 14px; font-size: 14px; border-radius: 12px; }
+  .bp-spread svg { width: 17px; height: 17px; }
+
+  /* The add-form + grows to 44px; the card's padding, the overhang and the bulge grow with it
+     so the ring around it stays 8px and the last row keeps its 15px of clearance. */
+  .fab-add { width: var(--tap); height: var(--tap); }
+  .booking-add, .exp-add-row, .todo-add { padding-bottom: 37px; margin-bottom: 37px; }
+  .booking-add .fab-add, .exp-add-row .fab-add, .todo-add .fab-add {
+    width: var(--tap); margin-left: -22px; margin-bottom: -22px;
+  }
+  .booking-add::after, .exp-add-row::after, .todo-add::after {
+    width: 60px; height: 60px; margin-left: -30px; margin-bottom: -30px;
+  }
+
+  /* Day strip: three 86px chips still fit between the 44px arrows on a 390px phone. */
+  .day-nav { gap: 0; }
+  .day-nav-arrow svg { width: 20px; height: 20px; }
+  .day-chip { min-width: 86px; padding: 6px 9px; }
+
+  /* Place cards: the note reads as text but is a field, so it's a 44px one; the map link is a
+     44px square that borrows the card's padding instead of pushing the title row apart. */
+  .pcard-note textarea { padding-block: 13px; }
+  .pcard-note-mark { margin-top: 14px; }
+  .pcard-map {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: var(--tap); height: var(--tap); margin: -11px -13px -8px 0;
+  }
+
+  /* Links that stand on their own line are buttons in all but name. */
+  .plink { min-height: var(--tap); }
+  .table .plink { min-width: var(--tap); justify-content: center; }
+  .bcard-body .row.spread > a, .insight-foot > a, .place-card-actions > a {
+    display: inline-flex; align-items: center; min-height: var(--tap);
+  }
+  /* A column, so a hit's name stays above its address or email; a one-line hit is centred. */
+  .autocomplete li {
+    min-height: var(--tap); display: flex; flex-direction: column; justify-content: center;
+  }
+
+  /* Leaflet's own controls (its stylesheet loads first; these out-specify it wherever it ends
+     up being imported). */
+  .leaflet-container.leaflet-touch .leaflet-bar a {
+    width: var(--tap); height: var(--tap); line-height: var(--tap);
+  }
+  .leaflet-container .leaflet-popup a.leaflet-popup-close-button {
+    width: var(--tap); height: var(--tap); font: 22px/var(--tap) var(--font-ui);
+  }
+  .place-card:not(.has-photo) .place-card-body { padding-right: 48px; }
+  /* Google's info-window ✕ keeps its 26px chip on the photo; the hit area reaches the corner. */
+  .gm-style .gm-ui-hover-effect { position: relative; margin: 9px !important; }
+  .gm-style .gm-ui-hover-effect::after { content: ""; position: absolute; inset: -9px; }
+}

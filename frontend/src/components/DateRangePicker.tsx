@@ -12,12 +12,14 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
  */
 
 /**
- * Narrowest window that fits two month grids side by side: two 7-column grids at 32px a
- * column, the gap between them, the popover's padding, and a margin either side. Below
- * this the second grid is dropped rather than squeezed — measured from the CSS, so keep
- * the two in step if .drp-grid's column width or .drp-months' gap changes.
+ * Narrowest window that fits two month grids side by side. Up to 768px a day cell is a 44px
+ * touch target, so two 7-column grids, the 20px gap, the popover's padding and border and a
+ * 12px margin either side come to 2·7·44 + 20 + 24 + 2 + 24 = 686px. Wider than 768px the
+ * cells are 32px and two grids fit anywhere. Below this the second grid is dropped rather
+ * than squeezed — measured from the CSS, so keep the two in step if .drp-grid's column
+ * width, .drp-months' gap or the phone breakpoint changes.
  */
-const TWO_MONTH_MIN = 520;
+const TWO_MONTH_MIN = 700;
 
 const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const MONTHS = [
@@ -68,6 +70,15 @@ function monthGrid(month: Date): (Date | null)[] {
   for (let i = 1; i <= daysInMonth; i++) cells.push(new Date(month.getFullYear(), month.getMonth(), i));
   while (cells.length % 7 !== 0) cells.push(null);
   return cells;
+}
+
+/** What scrolls the field up and down: its nearest scrolling ancestor, else the page. */
+function scrollerOf(el: HTMLElement): Element | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const { overflowY } = getComputedStyle(p);
+    if ((overflowY === "auto" || overflowY === "scroll") && p.scrollHeight > p.clientHeight) return p;
+  }
+  return document.scrollingElement;
 }
 
 export default function DateRangePicker({
@@ -125,26 +136,48 @@ export default function DateRangePicker({
    * which gives each its own stacking context, so a later sibling painted over a calendar
    * opened from an earlier one regardless of z-index.
    *
-   * Flips to the left of the field, or above it, rather than hanging off either edge.
+   * Flips to the left of the field, or above it, rather than hanging off either edge. Where
+   * it fits on neither side (a short phone with the field mid-screen, as the 44px day cells
+   * make a tall calendar), it scrolls the field just far enough to open below it, or failing
+   * that above it, rather than cover the field.
    */
   useLayoutEffect(() => {
     if (!open) { setPos(null); return; }
+    // Room is made only while opening: once it's open, any scroll is the user's, never fought.
+    let opening = true;
     function place() {
-      const field = wrapRef.current?.getBoundingClientRect();
-      const pop = popRef.current?.getBoundingClientRect();
-      if (!field || !pop) return;
+      const wrap = wrapRef.current, pop = popRef.current;
+      if (!wrap || !pop) return;
+      let field = wrap.getBoundingClientRect();
+      // Its layout size: getBoundingClientRect would catch it still scaled down by its
+      // entrance animation, and a calendar placed above would then overlap the field.
+      const { offsetWidth: width, offsetHeight: height } = pop;
       // Scrolled its field out of view: a fixed calendar would otherwise sail up over the
       // header still faithfully anchored to something nobody can see.
       if (field.bottom < 0 || field.top > window.innerHeight) { setOpen(false); return; }
-      const left = field.left + pop.width > window.innerWidth - 12
-        ? Math.max(12, field.right - pop.width)
+      // How far the field has to move up for the calendar to fit below it, or down for it
+      // to fit above; neither side fits while both are positive.
+      const upForBelow = (f: DOMRect) => f.bottom + 6 + height - (window.innerHeight - 12);
+      const downForAbove = (f: DOMRect) => 12 + height + 6 - f.top;
+      if (opening && upForBelow(field) > 0 && downForAbove(field) > 0) {
+        const scroller = scrollerOf(wrap);
+        // Rounded up to whole pixels, which is what a scroll position snaps to.
+        for (const by of [(f: DOMRect) => Math.ceil(upForBelow(f)), (f: DOMRect) => -Math.ceil(downForAbove(f))]) {
+          scroller?.scrollBy(0, by(field));
+          field = wrap.getBoundingClientRect();
+          if (upForBelow(field) <= 0 || downForAbove(field) <= 0) break;
+        }
+      }
+      const left = field.left + width > window.innerWidth - 12
+        ? Math.max(12, field.right - width)
         : field.left;
-      const top = field.bottom + 6 + pop.height > window.innerHeight - 12
-        ? Math.max(12, field.top - pop.height - 6)
+      const top = upForBelow(field) > 0
+        ? Math.max(12, field.top - height - 6)
         : field.bottom + 6;
       setPos({ top, left });
     }
     place();
+    opening = false;
     window.addEventListener("resize", place);
     // Capture phase, so it follows the field when any ancestor scrolls, not just the window.
     window.addEventListener("scroll", place, true);

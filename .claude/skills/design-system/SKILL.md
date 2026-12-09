@@ -103,6 +103,18 @@ The look is a printed itinerary: paper, ink, and one highlighter marking *now*.
 
 - **Phones (≤768px):** a bottom tab bar (Overview, Plan, Places, Expenses, More) within reach
   of the thumb. Everything else lives behind More, in the drawer.
+- **Touch targets:** on a phone everything a finger presses is at least `--tap` (44px) each
+  way. Grow the control first (min-height, or a 44px square for an icon button). Where a 44px
+  box would wreck a dense row, keep the look and give it an invisible 44px `::after` hit area,
+  with that much room kept clear around it. Only links inside a sentence, map attribution and
+  pins, and the pass dots (the arrows beside them do the same job) are exempt; on a 320px
+  phone the date picker's day cells also narrow to 39px rather than run off the screen. The
+  floor and every override live in the "touch targets (phones)" block, which stays the last
+  block in `styles.css` because its overrides win only by coming after the rules they
+  override. A new control that sizes itself smaller has to opt out there, on purpose.
+- **The boarding pass on a phone** is as tall as what's printed on it (260px at 390px wide),
+  with 12px of each pass behind showing below it. Its geometry lives in `styles.css`;
+  `BoardingPass.tsx` only says where each pass is in the order.
 - **Overview leads with the Today card while a trip is under way** (day N of M, now/next,
   alarm, spent today, and a CTA into today's plan). Before and after the trip, the boarding
   pass leads, starting on the next hop rather than a past one.

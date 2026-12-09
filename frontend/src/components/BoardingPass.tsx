@@ -10,17 +10,16 @@
  * the leg — never derived from the city name. An unknown code renders as an empty slot with
  * the city carrying the meaning, because a wrong code on a ticket is worse than no code.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Layers, Plane, Rows3 } from "lucide-react";
 import { airportCode } from "../airports";
 import type { Leg, Place, Trip } from "../types";
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
-/** How far down each pass sits behind the one in front of it, as a fraction of pass height.
-    The spread step has to clear the route row, so it tracks how slim the ticket is. */
-const STACK_STEP = 0.1;
-const SPREAD_STEP = 0.52;
+/* How far apart the passes sit, stacked or spread, lives in styles.css (.bp-deck, .bp-pass):
+   this component only says where each pass is in the order, so a phone and a desktop can
+   lay the same deck out differently. */
 const CYCLE_MS = 5200;
 
 type Endpoint = { city: string; code: string | null };
@@ -193,7 +192,19 @@ export default function BoardingPass({ trip, legs, places }: { trip: Trip; legs:
   });
   const [spread, setSpread] = useState(false);
   const [paused, setPaused] = useState(false);
-  const deckRef = useRef<HTMLDivElement>(null);
+  // On a phone the deck is laid out in flow, one pass tall (styles.css), and spread mode needs
+  // that height in CSS to make room for the cascade. Written straight onto the node: no
+  // re-render, and it lands before paint. Desktop ignores it.
+  const resizeObs = useRef<ResizeObserver | null>(null);
+  const deckRef = useCallback((deck: HTMLDivElement | null) => {
+    resizeObs.current?.disconnect();
+    resizeObs.current = null;
+    if (!deck || typeof ResizeObserver === "undefined") return;
+    resizeObs.current = new ResizeObserver(([entry]) => {
+      deck.style.setProperty("--bp-h", `${entry.contentRect.height}px`);
+    });
+    resizeObs.current.observe(deck);
+  }, []);
 
   const count = hops.length;
   useEffect(() => { if (active >= count) setActive(0); }, [count, active]);
@@ -209,14 +220,12 @@ export default function BoardingPass({ trip, legs, places }: { trip: Trip; legs:
 
   if (count === 0 || (!trip.start_date && legs.length === 0)) return null;
 
-  const rows = spread ? 1 + SPREAD_STEP * (count - 1) : 1 + STACK_STEP * Math.min(count - 1, 2);
-
   return (
     <div className="bp-wrap">
       <div
         ref={deckRef}
         className={`bp-deck${spread ? " spread" : ""}`}
-        style={{ ["--rows" as any]: rows }}
+        style={{ ["--count" as any]: count, ["--behind" as any]: Math.min(count - 1, 2) }}
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
       >
@@ -225,9 +234,9 @@ export default function BoardingPass({ trip, legs, places }: { trip: Trip; legs:
           const depth = (i - active + count) % count;
           const stub = stubFor(hop.date);
           const style: any = spread
-            ? { transform: `translateY(${i * SPREAD_STEP * 100}%)`, zIndex: i + 1 }
+            ? { "--i": i, zIndex: i + 1 }
             : {
-                transform: `translateY(${depth * STACK_STEP * 100}%) scale(${1 - depth * 0.05})`,
+                "--depth": depth,
                 zIndex: count - depth,
                 opacity: depth > 2 ? 0 : 1,
                 pointerEvents: depth > 2 ? "none" : undefined,

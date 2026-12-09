@@ -424,6 +424,9 @@ export default function TripMap({
               // Google's own Map/Satellite pill sits half-rounded against the frame and can't
               // be restyled — replaced by the settings panel in the bottom-right corner below.
               mapTypeControl={false}
+              // On a phone, Google's zoom, fullscreen and Street View buttons at the 44px
+              // touch-target size (its default is 40px); desktop keeps Google's default.
+              controlSize={window.matchMedia("(max-width: 768px)").matches ? 44 : undefined}
               // Pin the rest to fixed corners explicitly — otherwise Google Maps mirrors this
               // layout for RTL browser locales (e.g. Hebrew), scattering the buttons.
               zoomControlOptions={{ position: ControlPosition.RIGHT_BOTTOM }}
