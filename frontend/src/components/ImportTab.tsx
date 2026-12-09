@@ -48,6 +48,10 @@ export default function ImportTab({ trips, selectedId, llmReady, onImported, ref
         and your configured LLM turns it into trip data. Any language (Hebrew works). Nothing is invented:
         only what the text actually contains.
       </p>
+      <p className="hint">
+        Planned it with the TripPlanner agent skill (Claude Code, Codex, Cursor…)? Paste its export block
+        as a new trip: it imports exactly as written, day-by-day plan included, and needs no LLM key.
+      </p>
 
       <div className="import-modes">
         <button className={`chip-toggle${mode === "new" ? " active" : ""}`} aria-pressed={mode === "new"}

@@ -797,64 +797,163 @@ api.get("/trips/:id/events", (req: any, res) => {
 });
 
 // ---------- conversation import ----------
+
+/**
+ * The tag the TripPlanner agent skill (skills/tripplanner) puts on the trip it writes. A block
+ * carrying it is read as-is: an agent-planned trip lands in one paste, exactly as written, with no
+ * LLM key needed and no second model re-reading (and possibly re-imagining) it. Anything else still
+ * goes through the LLM extractor. The format is documented in
+ * skills/tripplanner/references/tripplanner-export.md: keep the two in step.
+ */
+const DIRECT_IMPORT_FORMAT = "tripplanner-import/v1";
+
+function directImport(text: string): any | null {
+  const at = text.indexOf(DIRECT_IMPORT_FORMAT);
+  if (at === -1) return null;
+  // A pasted chat can hold other code blocks, so take the one carrying the tag. Unfenced, start
+  // from the brace that opens the object the tag sits in (the skill writes "format" first).
+  const fenced = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map((m) => m[1]);
+  const candidate = fenced.find((b) => b.includes(DIRECT_IMPORT_FORMAT)) ?? text.slice(Math.max(0, text.lastIndexOf("{", at)));
+  try {
+    const t = extractJson<any>(candidate);
+    return t && typeof t === "object" && !Array.isArray(t) && t.format === DIRECT_IMPORT_FORMAT ? t : null;
+  } catch {
+    return null;
+  }
+}
+
+// Both import paths feed these: a model's JSON is no more trustworthy than a pasted block, and
+// either can hand over "120" for a number or "Sight" for a category.
+const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+const isoOrNull = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+const numOrNull = (v: unknown) => {
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  return typeof n === "number" && Number.isFinite(n) ? n : null;
+};
+const oneOf = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T => {
+  const s = typeof v === "string" ? v.trim().toLowerCase() : v;
+  return allowed.includes(s as T) ? (s as T) : fallback;
+};
+const minutes = (v: unknown, fallback: number) => {
+  const n = numOrNull(v);
+  return n != null && n > 0 ? Math.min(Math.round(n), 24 * 60) : fallback;
+};
+const TRIP_TYPES = ["oneway", "round", "multicity"] as const;
+
+const PLACE_CATEGORIES = ["sight", "attractions", "landmarks", "food", "nature", "shopping", "nightlife", "other"] as const;
+const PRIORITIES = ["must", "want", "maybe"] as const;
+const TODO_CATEGORIES = ["general", "booking", "documents", "packing", "money"] as const;
+const BOOKING_KINDS = ["flight", "stay", "train", "bus", "ferry", "car", "activity", "other"] as const;
+const TRANSPORTS = ["", "transit", "car", "walk", "taxi", "mixed"] as const;
+const ITEM_KINDS = ["visit", "meal", "transit", "rest", "checkin", "checkout", "flight", "other"] as const;
+
+/**
+ * The day-by-day plan from a direct import, in the shape PlanTab reads. Visits name their place by
+ * the name used in the same block; that's resolved to the id it was just given, and a name that
+ * matches nothing simply stays unlinked rather than conjuring a place.
+ */
+function importedPlan(plan: any, placeIdByName: Map<string, number>): object | null {
+  if (!plan || !Array.isArray(plan.days)) return null;
+  const days = plan.days
+    .filter((d: any) => isoOrNull(d?.date))
+    .map((d: any) => ({
+      date: d.date,
+      city: str(d.city),
+      wake_time: hhmm(d.wake_time) || "08:00",
+      ...(hhmm(d.alarm_time) ? { alarm_time: hhmm(d.alarm_time) } : {}),
+      ...(str(d.alarm_reason) ? { alarm_reason: str(d.alarm_reason) } : {}),
+      summary: str(d.summary),
+      items: (Array.isArray(d.items) ? d.items : []).map((it: any) => ({
+        time: hhmm(it?.time) || "09:00",
+        kind: oneOf(it?.kind, ITEM_KINDS, "other"),
+        title: str(it?.title) || "Untitled",
+        place_id: str(it?.place) ? placeIdByName.get(str(it.place).toLowerCase()) ?? null : null,
+        duration_min: minutes(it?.duration_min, 60),
+        details: str(it?.details),
+        tip: str(it?.tip),
+        note: str(it?.note),
+      })),
+      warnings: (Array.isArray(d.warnings) ? d.warnings : []).map(str).filter(Boolean),
+    }));
+  return days.length ? { days, unscheduled_place_ids: [], notes: str(plan.notes) } : null;
+}
+
 api.post("/import/conversation", wrap(async (req, res) => {
   const text: string = req.body.text || "";
   if (text.trim().length < 50) {
     throw Object.assign(new Error("Paste the full conversation text (got almost nothing)"), { status: 400 });
   }
-  const p = importPrompt(text.slice(0, 300_000));
-  const cfg = loadLlmConfig(req.user);
-  const raw = await complete(p.system, p.user, cfg, "import", req.user.id);
-  const t = extractJson<any>(raw);
+  const direct = directImport(text);
+  let t: any = direct;
+  if (!t) {
+    const p = importPrompt(text.slice(0, 300_000));
+    const cfg = loadLlmConfig(req.user);
+    const raw = await complete(p.system, p.user, cfg, "import", req.user.id);
+    t = extractJson<any>(raw);
+  }
   const roomId = req.body.room_id ? Number(req.body.room_id) : defaultRoomId(req.user.id);
   if (!roomIdsForUser(req.user.id).includes(roomId)) throw Object.assign(new Error("Not a member of that room"), { status: 403 });
 
   const tx = db.transaction(() => {
     const r = db.prepare(
-      `INSERT INTO trips (name, trip_type, start_date, end_date, home_city, budget, currency, notes, room_id)
-       VALUES (?,?,?,?,?,?,?,?,?)`
+      `INSERT INTO trips (name, trip_type, start_date, end_date, home_city, home_airport, budget, currency, notes, room_id)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`
     ).run(
-      t.name || "Imported trip", t.trip_type || "round", t.start_date ?? null, t.end_date ?? null,
-      t.home_city ?? "", t.budget ?? null, t.currency ?? "USD", t.notes ?? "", roomId
+      t.name || "Imported trip", oneOf(t.trip_type, TRIP_TYPES, "round"), t.start_date ?? null, t.end_date ?? null,
+      t.home_city ?? "", str(t.home_airport).toUpperCase().slice(0, 3), t.budget ?? null, t.currency ?? "USD",
+      t.notes ?? "", roomId
     );
     const tripId = Number(r.lastInsertRowid);
     const legIdByCity = new Map<string, number>();
     (t.legs || []).forEach((l: any, i: number) => {
       const lr = db.prepare(
-        `INSERT INTO legs (trip_id, seq, city, country, arrive_date, arrive_time, depart_date, depart_time, lat, lng)
-         VALUES (?,?,?,?,?,?,?,?,?,?)`
+        `INSERT INTO legs (trip_id, seq, city, country, arrive_date, arrive_time, depart_date, depart_time, lat, lng, airport, transport)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
       ).run(
         tripId, i, l.city || `Leg ${i + 1}`, l.country || "",
         l.arrive_date ?? null, hhmm(l.arrive_time), l.depart_date ?? null, hhmm(l.depart_time),
-        l.lat ?? null, l.lng ?? null
+        l.lat ?? null, l.lng ?? null, str(l.airport).toUpperCase().slice(0, 3), oneOf(l.transport, TRANSPORTS, "")
       );
       legIdByCity.set((l.city || "").toLowerCase(), Number(lr.lastInsertRowid));
     });
+    const placeIdByName = new Map<string, number>();
     for (const pl of t.places || []) {
-      db.prepare(
+      const pr = db.prepare(
         `INSERT INTO places (trip_id, leg_id, name, category, lat, lng, duration_min, priority, notes, source) VALUES (?,?,?,?,?,?,?,?,?,'ai')`
       ).run(
         tripId, legIdByCity.get((pl.city || "").toLowerCase()) ?? null, pl.name || "Unnamed",
-        pl.category || "sight", pl.lat ?? null, pl.lng ?? null, pl.duration_min ?? 90,
-        pl.priority || "want", pl.notes ?? ""
+        oneOf(pl.category, PLACE_CATEGORIES, "sight"), pl.lat ?? null, pl.lng ?? null, minutes(pl.duration_min, 90),
+        oneOf(pl.priority, PRIORITIES, "want"), pl.notes ?? ""
       );
+      if (str(pl.name)) placeIdByName.set(str(pl.name).toLowerCase(), Number(pr.lastInsertRowid));
     }
     for (const td of t.todos || []) {
       db.prepare(`INSERT INTO todos (trip_id, text, category, due_date, source) VALUES (?,?,?,?,'ai')`)
-        .run(tripId, td.text || "?", td.category || "general", td.due_date ?? null);
+        .run(tripId, td.text || "?", oneOf(td.category, TODO_CATEGORIES, "general"), td.due_date ?? null);
     }
     for (const bk of t.bookings || []) {
       db.prepare(
-        `INSERT INTO bookings (trip_id, leg_id, kind, title, date, end_date, cost, notes, source) VALUES (?,?,?,?,?,?,?,?,'ai')`
+        `INSERT INTO bookings (trip_id, leg_id, kind, title, date, end_date, cost, currency, ref, notes, source)
+         VALUES (?,?,?,?,?,?,?,?,?,?,'ai')`
       ).run(
-        tripId, legIdByCity.get((bk.city || "").toLowerCase()) ?? null, bk.kind || "other",
-        bk.title || "?", bk.date ?? null, bk.end_date ?? null, bk.cost ?? null, bk.notes ?? ""
+        tripId, legIdByCity.get((bk.city || "").toLowerCase()) ?? null, oneOf(bk.kind, BOOKING_KINDS, "other"),
+        bk.title || "?", bk.date ?? null, bk.end_date ?? null, numOrNull(bk.cost),
+        str(bk.currency).toUpperCase().slice(0, 3) || t.currency || "USD", str(bk.ref), bk.notes ?? ""
       );
+    }
+    // Only a direct import can carry a plan: the LLM extractor proposes trip data, never a schedule.
+    const plan = direct ? importedPlan(direct.plan, placeIdByName) : null;
+    if (plan) {
+      const { plan_version } = db.prepare("SELECT plan_version FROM trips WHERE id = ?").get(tripId) as { plan_version: number };
+      db.prepare(
+        `INSERT INTO plans (trip_id, plan_version, plan_json, mode, edited_at) VALUES (?,?,?,'manual',datetime('now'))`
+      ).run(tripId, plan_version, JSON.stringify(plan));
+      db.prepare("UPDATE trips SET stage = 'planned' WHERE id = ?").run(tripId);
     }
     return tripId;
   });
   const tripId = tx();
-  res.json({ trip_id: tripId });
+  res.json({ trip_id: tripId, direct: !!direct });
 }));
 
 // ---------- adding to a trip that already exists, in prose ----------

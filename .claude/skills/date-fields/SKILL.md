@@ -1,6 +1,8 @@
 ---
 name: date-fields
-description: How TripPlanner renders every date and time field — the shared DateRangePicker/DatePicker and TimeField, their props, the date-handling rules, and how to convert a native <input type="date"> or <input type="time"> to them. Use when adding, editing, or reviewing any date or time input in this app.
+description: How TripPlanner renders every date and time field — the shared DateRangePicker/DatePicker and TimeField, their props, the date-handling rules, and how to convert a native date or time input to them. Use when adding, editing, or reviewing any date or time input in this app.
+metadata:
+  internal: true
 ---
 
 # Date and time fields

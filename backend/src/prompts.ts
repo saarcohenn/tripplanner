@@ -1,5 +1,10 @@
 // Prompt builders for the three LLM jobs: plan generation, plan advising, conversation import.
 // Hard product rule baked into every prompt: the assistant must NEVER invent new attractions.
+//
+// The same rules ship to other agents as skills/tripplanner (SKILL.md and its references). That
+// copy is written for a person planning in a chat rather than for a JSON-only call, so it can't be
+// generated from this file, but it must say the same things: when a planning rule changes here,
+// change it there too.
 
 export type TripBundle = {
   trip: any;
