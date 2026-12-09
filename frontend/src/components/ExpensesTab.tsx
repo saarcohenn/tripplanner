@@ -10,6 +10,7 @@ import FilterIcon from "./FilterIcon";
 import CurrencySelect from "./CurrencySelect";
 import { DatePicker } from "./DateRangePicker";
 import DonutChart, { type Slice } from "./DonutChart";
+import RankedBars from "./RankedBars";
 import { fmtMoney } from "../currencies";
 import { fmtDayLabel, tripDates } from "../plan";
 
@@ -25,16 +26,20 @@ const BOOKING_KIND_CAT: Record<string, string> = {
   ferry: "transport", car: "transport", activity: "activities", other: "other",
 };
 
-/** The eight chart slots, defined and validated as a set in styles.css. */
-const SERIES = Array.from({ length: 8 }, (_, i) => `var(--series-${i + 1})`);
+/** The six chart hues, defined and validated as a set in styles.css, plus a neutral for "other". */
+const SERIES = Array.from({ length: 6 }, (_, i) => `var(--series-${i + 1})`);
+const OTHER_COLOR = "var(--series-other)";
 const ROLLUP = "other";
 
 /**
- * Seven categories against eight slots, so each one can own its slot outright rather than
- * taking whichever is free. That's what lets a day's bar and the summary ring use the same
- * colour for food, and keeps food's colour from moving on a day it didn't come up.
+ * Six named categories against six hues, so each one owns its hue outright rather than taking
+ * whichever is free, and "other" is always the neutral. That's what lets a day's bar and the
+ * summary ring use the same colour for food, and keeps food's colour from moving on a day it
+ * didn't come up.
  */
-const CAT_COLOR: Record<string, string> = Object.fromEntries(CATS.map((c, i) => [c, SERIES[i]]));
+const CAT_COLOR: Record<string, string> = Object.fromEntries(
+  CATS.map((c, i) => [c, c === ROLLUP ? OTHER_COLOR : SERIES[i]]),
+);
 const CAT_RANK = new Map<string, number>(CATS.map((c, i) => [c as string, i]));
 
 type Order = "newest" | "oldest";
@@ -76,7 +81,7 @@ function saveView(tripId: number, view: View) {
  *   against each other, which is a test no eight-colour palette passes.
  *
  * `colors` pins a label to a slot for a set small enough to own one each (the categories);
- * without it slots are handed out in `order`, which is all a ring of cities can do.
+ * without it slots are handed out in `order`.
  */
 function toSlices(
   totals: Record<string, number>, order: string[],
@@ -90,7 +95,7 @@ function toSlices(
   const keep = new Set(
     present
       .sort((a, b) => b[1] - a[1])
-      .filter(([, v], i) => i < SERIES.length - 1 && (v / total) * 100 >= minPct)
+      .filter(([, v], i) => i < SERIES.length && (v / total) * 100 >= minPct)
       .map(([label]) => label)
   );
 
@@ -104,7 +109,7 @@ function toSlices(
     // Merge rather than push, so a real "other" category and the rollup don't collide.
     const existing = slices.find((s) => s.label === ROLLUP);
     if (existing) existing.value += rest;
-    else slices.push({ label: ROLLUP, value: rest, color: colors?.[ROLLUP] || SERIES[SERIES.length - 1] });
+    else slices.push({ label: ROLLUP, value: rest, color: colors?.[ROLLUP] || OTHER_COLOR });
   }
   return slices;
 }
@@ -199,11 +204,11 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
   }
 
   const budgetHome = trip.budget ? toHome(trip.budget, trip.currency || home).value : 0;
-  // Each ring's identity order: categories have a canonical one, cities have the
-  // itinerary. Both are stable as amounts change, which is what keeps a slice's colour
-  // from jumping around between visits.
+  // The ring's identity order is the canonical category order, stable as amounts change,
+  // which is what keeps a slice's colour from jumping around between visits. Cities are a
+  // second category, so they get ranked neutral bars rather than borrowing the same hues.
   const catSlices = toSlices(byCategory, [...CATS], CAT_COLOR);
-  const citySlices = toSlices(byCity, ["Trip-wide", ...legs.map((l) => l.city)]);
+  const cityBars = Object.entries(byCity).map(([label, value]) => ({ label, value }));
 
   /**
    * The list, aggregated into one card per day.
@@ -390,10 +395,7 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
         </div>
         <div className="exp-breakdown">
           <h3>By city</h3>
-          <DonutChart
-            slices={citySlices} centerValue={String(citySlices.length)} centerLabel="places"
-            format={(v) => fmtMoney(v, home)}
-          />
+          <RankedBars bars={cityBars} label="Spending by city" format={(v) => fmtMoney(v, home)} />
         </div>
       </div>
 

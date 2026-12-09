@@ -120,6 +120,26 @@ export function toMin(t: string | undefined | null): number | null {
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
+/**
+ * The item running now, or the next one to start, by the phone's clock — which follows the
+ * local time zone when travelling, so it lines up with the plan's local times. Shared by the
+ * Today card and the Plan tab so both point at the same row.
+ */
+export function nowOrNext(
+  day: PlanDay | null | undefined, nowMin: number,
+): { index: number; it: PlanItem; state: "now" | "next" } | null {
+  const items = day?.items || [];
+  for (let index = 0; index < items.length; index++) {
+    const it = items[index];
+    const start = toMin(it.time);
+    if (start == null) continue;
+    const end = start + (it.duration_min || 0);
+    if (nowMin < start) return { index, it, state: "next" };
+    if (nowMin < end) return { index, it, state: "now" };
+  }
+  return null;
+}
+
 export function fromMin(m: number): string {
   const clamped = Math.max(0, Math.min(24 * 60 - 1, Math.round(m)));
   return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;

@@ -2,12 +2,12 @@ import { useEffect, useMemo } from "react";
 import { MapContainer, TileLayer, CircleMarker, Polyline as LPolyline, Tooltip, useMap as useLeafletMap } from "react-leaflet";
 import { APIProvider, Map as GMap, Marker, Polyline, ColorScheme, useMap } from "@vis.gl/react-google-maps";
 import { MapPinOff } from "lucide-react";
+import { ROUTE_COLOR } from "./TripMap";
 
 /** One located stop in the day, already numbered in visiting order. */
 export type DayStop = { key: string; lat: number; lng: number; label: string; title: string; color: string };
 
 const CIRCLE_PATH = "M 0,-8 a 8,8 0 1,0 0.001,0 z";
-const ROUTE_COLOR = "#6b5b95";
 
 /** Refit whenever the day changes — a day map has one job, showing today, so it always reframes. */
 function GoogleFit({ stops, fitKey }: { stops: DayStop[]; fitKey: string }) {
@@ -86,7 +86,7 @@ export default function DayMap({ stops, gmapsKey, theme, selectedKey, onSelect, 
             {path.length > 1 && (
               <Polyline
                 path={path}
-                strokeColor={ROUTE_COLOR}
+                strokeColor={ROUTE_COLOR[theme]}
                 strokeOpacity={0}
                 icons={[{ icon: { path: "M 0,-1 0,1", strokeOpacity: 0.9, strokeWeight: 3, scale: 3 }, offset: "0", repeat: "12px" }]}
               />
@@ -121,7 +121,7 @@ export default function DayMap({ stops, gmapsKey, theme, selectedKey, onSelect, 
           {path.length > 1 && (
             <LPolyline
               positions={path.map((p) => [p.lat, p.lng] as [number, number])}
-              pathOptions={{ color: ROUTE_COLOR, weight: 3, dashArray: "8 8", opacity: 0.85 }}
+              pathOptions={{ color: ROUTE_COLOR[theme], weight: 3, dashArray: "8 8", opacity: 0.85 }}
             />
           )}
           {stops.map((s) => (

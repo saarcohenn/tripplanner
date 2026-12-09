@@ -1,5 +1,8 @@
 // TripPlanner service worker: network-first app shell, cache-first hashed assets, API never cached.
-const CACHE = "tripplanner-v1";
+// The version is the rollback lever: bump it whenever caching changes or a release must not be
+// served from an old cache — activation deletes every cache with any other name. And if an
+// installed copy ever gets stuck, opening /?reset unregisters this worker (see main.tsx).
+const CACHE = "tripplanner-v2";
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -25,8 +28,12 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(event.request)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put("/", copy));
+          // Only a good page becomes the offline shell. Caching whatever came back meant a 502
+          // from a container mid-deploy could be what an offline phone showed for days.
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put("/", copy));
+          }
           return res;
         })
         .catch(() => caches.match("/"))

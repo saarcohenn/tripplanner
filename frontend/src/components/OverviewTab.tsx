@@ -4,6 +4,7 @@ import { airportCode } from "../airports";
 import { api } from "../api";
 import type { Leg, TripDetail } from "../types";
 import BoardingPass from "./BoardingPass";
+import TodayCard from "./TodayCard";
 import CurrencySelect from "./CurrencySelect";
 import DateRangePicker from "./DateRangePicker";
 import TimeField from "./TimeField";
@@ -20,7 +21,11 @@ function fmtRange(a: string | null, b: string | null): string {
   return `${fmtDate(a)} → ${fmtDate(b)}`;
 }
 
-export default function OverviewTab({ detail, refresh }: { detail: TripDetail; refresh: () => Promise<void> }) {
+export default function OverviewTab({ detail, refresh, onOpenPlan }: {
+  detail: TripDetail;
+  refresh: () => Promise<void>;
+  onOpenPlan: () => void;
+}) {
   const { trip, legs, places } = detail;
   const [form, setForm] = useState({ ...trip });
   const [newLeg, setNewLeg] = useState({ city: "", country: "", arrive_date: "", depart_date: "" });
@@ -106,6 +111,8 @@ export default function OverviewTab({ detail, refresh }: { detail: TripDetail; r
 
   return (
     <div className="pad wide">
+      {/* Renders only while the trip is under way, and then it's the first thing you need. */}
+      <TodayCard detail={detail} onOpenPlan={onOpenPlan} />
       {/* Driven by the form (not the saved trip) so it re-counts live as you pick dates. */}
       <BoardingPass trip={form} legs={legs} places={places} />
       {/* Two independent groups — side by side once there's width for it, so a wide screen

@@ -1,110 +1,134 @@
 /* Two themes off one token set. index.html stamps data-theme on <html> before first paint
    (resolving the saved choice, else the OS preference) so there's never a light-mode flash.
-   Every colour below must be a token — a raw hex anywhere in this file is a dark-mode bug. */
+   Every colour below must be a token — a raw hex anywhere else in this file is a dark-mode bug.
 
-/* Warm light theme — palette: #374001 olive · #e88005 orange · #5a1903 brown · #e86431 coral · #e8412f red · #fff */
+   "Boarding pass": paper, ink and one amber highlighter. Each colour has exactly one job
+   (.claude/skills/design-system/SKILL.md says which, and why — this block only holds values):
+     ink        --text, --selected   text, selection, active tabs and chips, primary buttons
+     amber      --accent             only "now / do this next": the current item, the next leg,
+                                     the one call to action on a screen. A fill under ink text —
+                                     never text itself (that's --accent-ink), never white on it
+     stamp red  --warn, --danger     warnings and destructive actions, always with icon + word
+     --series-*                      inside charts and on map pins only, never UI chrome
+   Every text pair below clears 4.5:1 in both themes — re-check before changing one. */
+
+/* Paper — warm white, a step whiter than a cream page so photos and charts sit on it cleanly. */
 :root, :root[data-theme="light"] {
-  --bg: #f7f1e8;
+  --bg: #f6f4ef;
   --card: #ffffff;
-  --card-tint: #fdf8f1;
-  --border: #ecdfce;
-  --border-strong: #ddc9b0;
-  --text: #33200f;
-  --muted: #97785d;
-  --accent: #e88005;
-  --accent-dark: #c96e04;
-  --accent-tint: #fdeedd;
-  --coral: #e86431;
-  --olive: #5f7a0e;
-  --olive-bright: #8aa016;
-  --danger: #e8412f;
+  --card-tint: #faf9f6;
+  --border: #e3dfd6;
+  --border-strong: #cdc7ba;
+
+  --text: #172033;                   /* ink: navy-black */
+  --muted: #5d6576;                  /* 4.9:1 on the darkest surface it sits on */
+  --placeholder: #868d9c;
+  --link: #172033;                   /* ink + underline, like a printed itinerary */
+  --selected: #172033;               /* active tab / chip / day, primary buttons */
+  --selected-hover: #2b3650;
+  --on-selected: #ffffff;
+  --selected-tint: #e9ebf0;          /* quiet selection: list rows, menu items */
+  --chip-bg: #eceae4;
+
+  --accent: #ffc53d;                 /* the highlighter */
+  --accent-dark: #f5b31b;            /* pressed / hover fill */
+  --accent-tint: #fff3cc;            /* highlighter wash behind a "now" row */
+  --accent-ink: #8f5b00;             /* amber when it has to be text or a thin mark on paper */
+  --on-accent: #172033;              /* ink on amber — white on amber is 1.6:1 */
+  --accent-glow: 0 2px 10px rgba(214, 150, 0, 0.3);
+
+  --warn: #b42318;                   /* stamp red */
+  --warn-tint: #fdecea;
+  --on-warn: #ffffff;
+  --danger: #b42318;
   --danger-tint: #fdecea;
-  --warn: #e86431;
-  --shared: #6b5b95;
-  --shared-tint: #efe9f6;
-  --shadow: 0 1px 2px rgba(90, 25, 3, 0.06), 0 4px 14px rgba(90, 25, 3, 0.07);
-  --shadow-lg: 0 4px 10px rgba(90, 25, 3, 0.1), 0 16px 40px rgba(90, 25, 3, 0.14);
-
-  --on-accent: #ffffff;              /* text on a filled accent surface */
   --on-danger: #ffffff;
-  --accent-glow: 0 2px 8px rgba(232, 128, 5, 0.32);
-  --focus-ring: 0 0 0 3px rgba(232, 128, 5, 0.15);
-  --overlay: rgba(51, 32, 15, 0.45); /* modal + drawer scrim */
-  --track: #f1e6d6;                  /* empty half of a progress/budget bar */
-  --table-line: #f5ecdf;
-  --placeholder: #bfa68c;
-  --transit: #a05a24;                /* transit/flight rows in the daily plan */
-  --stage-idle: #cdb99c;
-  --stage-idle-ring: rgba(205, 185, 156, 0.28);
-  --stage-planned: #34a853;
-  --stage-planned-ring: rgba(52, 168, 83, 0.22);
-  --banner-error-bg: #fdecea; --banner-error-fg: #a1160a; --banner-error-bd: #f5c1ba;
-  --banner-warn-bg: #fdf3e2;  --banner-warn-fg: #8a5200;  --banner-warn-bd: #f2ddb8;
-  --banner-busy-bg: #fdeedd;  --banner-busy-fg: #995805;  --banner-busy-bd: #f4d6b0;
+  --good: #2b7a3d;
+  --good-tint: #e6f2e8;
+  --shared: #5b4a9e;
+  --shared-tint: #eeeaf7;
 
-  /* Backdrop artwork: three depth layers + leaves. Opacity is tuned per theme so the
-     rendered result lands a few shades off --bg rather than reading as a picture. */
-  --art-far: #d9c7ae; --art-mid: #c9b191; --art-near: #b89a73; --art-leaf: #8aa016;
-  --backdrop-opacity: 0.24;
+  --meter: #4a5468;                  /* a quantity (budget used), not a status */
+  --route: #172033;                  /* the line joining a day's stops on the map */
+  --track: #e7e3da;                  /* empty half of a progress/budget bar */
+  --table-line: #eeeae2;
+  --focus-ring: 0 0 0 3px rgba(23, 32, 51, 0.2);
+  --overlay: rgba(23, 32, 51, 0.45); /* modal + drawer scrim */
+  --shadow: 0 1px 2px rgba(23, 32, 51, 0.06), 0 4px 14px rgba(23, 32, 51, 0.06);
+  --shadow-lg: 0 4px 10px rgba(23, 32, 51, 0.08), 0 16px 40px rgba(23, 32, 51, 0.14);
+  --stage-idle: #b9b3a6;
+  --stage-planned: #172033;
+  --stage-planned-ring: rgba(23, 32, 51, 0.16);
+  --banner-error-bg: #fdecea; --banner-error-fg: #8f1c13; --banner-error-bd: #f3c6c0;
+  --banner-warn-bg: #fdf1ef;  --banner-warn-fg: #8f1c13;  --banner-warn-bd: #f3d3ce;
+  --banner-busy-bg: #eef0f4;  --banner-busy-fg: #2c3850;  --banner-busy-bd: #d9dde6;
 
-  /* Chart series. Deliberately NOT the brand palette: eight fixed hue families in a
-     fixed order, which is what keeps neighbouring slices apart for colourblind readers.
-     The old set was drawn from the app's warm colours and was five shades of orange —
-     food and flights measured ΔE 6.1 apart to normal vision, against a floor of 15.
-     Validated as a set in both modes; re-run the check before changing any of them. */
-  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
-  --series-5: #e87ba4; --series-6: #008300; --series-7: #4a3aa7; --series-8: #e34948;
+  /* Chart series + map pins. Not the UI palette: six fixed hue families in a fixed order,
+     which is what keeps neighbouring slices apart for colourblind readers, plus a neutral
+     for "other". Yellow and red were dropped from the old eight-hue set — on this page those
+     mean "now" and "warning", and a chart must not borrow them. Validated as a set in both
+     modes (adjacent CVD ΔE ≥ 9.2, normal-vision ≥ 19.7); re-run the check before changing one. */
+  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a;
+  --series-4: #4a3aa7; --series-5: #e87ba4; --series-6: #008300;
+  --series-other: #8b909c;
 }
 
-/* Deep-night theme — cool navy surfaces with a violet cast, brand orange kept as the accent
-   so it reads as the same product after dark rather than a different app. */
+/* Night — ink-navy surfaces; the same amber reads even brighter against them. */
 :root[data-theme="dark"] {
-  --bg: #0a0f1e;
-  --card: #121a2e;
-  --card-tint: #18223a;
-  --border: #253150;
-  --border-strong: #35446b;
-  --text: #e6ecfa;
-  --muted: #8fa0c4;
-  --accent: #f59331;
-  --accent-dark: #ffb057;            /* "dark" == more emphatic; on navy that means lighter */
-  --accent-tint: #33260f;
-  --coral: #ff7d54;
-  --olive: #9fc44a;
-  --olive-bright: #a8d84f;
-  --danger: #ff6152;
-  --danger-tint: #3a1c1c;
-  --warn: #ff8a5c;
-  --shared: #b9a5f0;
+  --bg: #0d1220;
+  --card: #151b2c;
+  --card-tint: #1a2133;
+  --border: #283149;
+  --border-strong: #3a4562;
+
+  --text: #e8ecf5;
+  --muted: #9aa4ba;
+  --placeholder: #6f7a93;
+  --link: #e8ecf5;
+  --selected: #e8ecf5;
+  --selected-hover: #ffffff;
+  --on-selected: #0d1220;
+  --selected-tint: #252d42;
+  --chip-bg: #222a3d;
+
+  --accent: #ffc53d;
+  --accent-dark: #ffd466;            /* "dark" == more emphatic; on navy that means lighter */
+  --accent-tint: #33280c;
+  --accent-ink: #ffcf5c;
+  --on-accent: #14100a;
+  --accent-glow: 0 2px 12px rgba(255, 197, 61, 0.22);
+
+  --warn: #ff8f84;
+  --warn-tint: #3b1d20;
+  --on-warn: #2a0d0a;
+  --danger: #ff8f84;
+  --danger-tint: #3b1d20;
+  --on-danger: #2a0d0a;
+  --good: #72cf7a;
+  --good-tint: #17301b;
+  --shared: #b4a2f0;
   --shared-tint: #2a2445;
+
+  --meter: #aab6cc;
+  --route: #e8ecf5;
+  --track: #252d42;
+  --table-line: #1f2739;
+  --focus-ring: 0 0 0 3px rgba(232, 236, 245, 0.26);
+  --overlay: rgba(3, 6, 15, 0.66);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 14px rgba(0, 0, 0, 0.34);
   --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.46), 0 18px 44px rgba(0, 0, 0, 0.56);
-
-  --on-accent: #1b1103;
-  --on-danger: #2a0d0a;
-  --accent-glow: 0 2px 12px rgba(245, 147, 49, 0.34);
-  --focus-ring: 0 0 0 3px rgba(245, 147, 49, 0.24);
-  --overlay: rgba(3, 6, 15, 0.66);
-  --track: #202b47;
-  --table-line: #1e2841;
-  --placeholder: #6d7d9f;
-  --transit: #d5a071;
   --stage-idle: #46557c;
-  --stage-idle-ring: rgba(70, 85, 124, 0.35);
-  --stage-planned: #3ddc84;
-  --stage-planned-ring: rgba(61, 220, 132, 0.26);
-  --banner-error-bg: #341a1c; --banner-error-fg: #ffb0a6; --banner-error-bd: #5c2a2a;
-  --banner-warn-bg: #33260f;  --banner-warn-fg: #ffcf94;  --banner-warn-bd: #5a4320;
-  --banner-busy-bg: #24243f;  --banner-busy-fg: #c3c0f5;  --banner-busy-bd: #3d3c66;
+  --stage-planned: #e8ecf5;
+  --stage-planned-ring: rgba(232, 236, 245, 0.18);
+  --banner-error-bg: #3b1d20; --banner-error-fg: #ffb4ab; --banner-error-bd: #5c2a2e;
+  --banner-warn-bg: #33201f;  --banner-warn-fg: #ffc2ba;  --banner-warn-bd: #5a3330;
+  --banner-busy-bg: #1e2537;  --banner-busy-fg: #c9d2e6;  --banner-busy-bd: #323c55;
 
-  /* Cool blues with a violet cast picked up from the skyline, teal bamboo. */
-  --art-far: #1d2f57; --art-mid: #2b4a78; --art-near: #3d3a72; --art-leaf: #2f7a63;
-  --backdrop-opacity: 0.5;
-
-  /* The same eight hues, re-stepped for the dark card rather than flipped automatically —
-     validated against #121a2e, where all eight clear 3:1. */
-  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
-  --series-5: #d55181; --series-6: #008300; --series-7: #9085e9; --series-8: #e66767;
+  /* The same six hues, re-stepped for the dark card rather than flipped automatically —
+     validated against #151b2c, where all six clear 3:1. */
+  --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
+  --series-4: #9085e9; --series-5: #d55181; --series-6: #008300;
+  --series-other: #6f7890;
 }
 
 /* Native widgets (scrollbars, date pickers, form controls) follow this instead of guessing. */
@@ -114,6 +138,10 @@
 :root {
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1); /* decelerate — entrances, expansions */
   --ease: cubic-bezier(0.4, 0, 0.2, 1);        /* symmetric — hovers, colour changes */
+  /* System fonts: native on every device, instant, and they work offline. Times, codes and
+     amounts use tabular figures so columns of them line up like a printed timetable. */
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
 }
 
 * { box-sizing: border-box; }
@@ -121,58 +149,12 @@ html, body, #root { height: 100%; margin: 0; }
 body {
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.55 "Segoe UI", system-ui, -apple-system, sans-serif;
+  font: 14px/1.55 var(--font-ui);
 }
 
 .app { display: flex; height: 100vh; position: relative; }
 
-/* ---------- ambient backdrop (desktop only) ----------
-   Sits behind everything at low opacity. .main and .sidebar paint their own backgrounds
-   over most of it, so what actually shows through is the gutter around the content — enough
-   to give the desktop layout depth without ever competing with text. */
-/* Inset past the opaque sidebar so the left-hand grove isn't hidden behind it — the
-   backdrop covers the content area, which is what has gutters to spare. */
-.backdrop {
-  position: fixed; top: 0; right: 0; bottom: 0; left: 240px;
-  z-index: 0; pointer-events: none; overflow: hidden;
-  opacity: var(--backdrop-opacity);
-}
-/* Fixed to the pattern's own tile height so the tiling grid stays aligned to the bottom.
-   Sits furthest back: the bamboo is the nearer layer and overlaps it. (.backdrop has
-   opacity < 1, so it forms a stacking context — these negative values stay contained
-   inside it and can't slip behind the page background.) */
-.backdrop-city {
-  position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 260px;
-  z-index: -100;
-}
-/* Over-sized and tilted ~5° off vertical (≈85°). The extra height covers the triangular
-   gaps the rotation would otherwise leave at the top and bottom edges. */
-.backdrop-bamboo {
-  position: absolute; top: -8%; height: 116%; width: min(15vw, 190px);
-  z-index: -90;
-}
-/* The right grove is the left one mirrored, so the two lean into each other symmetrically
-   instead of both raking the same way. */
-.backdrop-bamboo.left { left: 0; transform: rotate(-5deg); transform-origin: top left; }
-.backdrop-bamboo.right {
-  right: 0; transform: scaleX(-1) rotate(-5deg); transform-origin: top right;
-}
-.city-far rect, .city-far polygon { fill: var(--art-far); }
-.city-mid rect, .city-mid polygon { fill: var(--art-mid); }
-.city-near rect, .city-near polygon { fill: var(--art-near); }
-/* Scoped to `pattern` descendants: the tiled <rect> that paints each layer carries
-   fill="url(#…)", and a bare `.backdrop-bamboo rect` rule would override that with a
-   flat colour and wipe out the pattern.
-   Culms and leaves sit at the *far* end of the palette — the same range the distant
-   skyline uses — so the grove stays a background texture rather than competing with it.
-   (Leaves are <path>, not <ellipse>; without a rule matching them they'd inherit SVG's
-   default black fill, which is exactly what made them read as heavy.) */
-.backdrop-bamboo pattern path,
-.backdrop-bamboo pattern .bamboo-leaf path { fill: var(--art-far); }
-.backdrop-bamboo pattern .bamboo-node { fill: var(--art-mid); }
-
-/* The app chrome has to sit above the artwork. */
-.sidebar, .main { position: relative; z-index: 1; }
+.sidebar, .main { position: relative; }
 
 /* ---------- sidebar ---------- */
 .sidebar {
@@ -185,15 +167,15 @@ body {
 /* Bell + theme toggle share one cluster pinned to the sidebar's top-right corner. */
 .sidebar-tools { position: absolute; top: 14px; right: 14px; display: flex; align-items: center; gap: 2px; }
 .notif-wrap { position: relative; }
-/* Every chrome icon button in the shell — bell, theme, sign-out, hamburger — is one control
+/* Every chrome icon button in the shell — bell, theme, sign-out — is one control
    with one look: no box of its own, just an icon that tints its patch on hover. */
-.notif-bell, .theme-toggle, .sidebar-logout, .hamburger {
+.notif-bell, .theme-toggle, .sidebar-logout {
   position: relative;
   background: none; border: none; cursor: pointer; font-size: 15px; color: var(--muted);
   padding: 4px 7px; border-radius: 8px; line-height: 1;
 }
 .notif-bell:hover, .theme-toggle:hover:not(:disabled),
-.sidebar-logout:hover:not(:disabled), .hamburger:hover:not(:disabled) {
+.sidebar-logout:hover:not(:disabled) {
   background: var(--card-tint); color: var(--text); border: none; box-shadow: none;
 }
 .notif-badge {
@@ -220,8 +202,8 @@ body {
   transition: background 0.2s var(--ease);
   animation: rise 0.26s var(--ease-out) both;
 }
-.trip-list li.active { background: var(--accent-tint); }
-.trip-list li.active .trip-name { color: var(--accent-dark); font-weight: 600; }
+.trip-list li.active { background: var(--selected-tint); }
+.trip-list li.active .trip-name { color: var(--text); font-weight: 600; }
 .trip-name {
   /* min-width:0 — a flex item defaults to min-width:auto, so without this the row refuses
      to shrink below the trip name's intrinsic width and overflows past the delete button. */
@@ -255,7 +237,7 @@ body {
   transform: none;
 }
 .icon-edit:hover:not(:disabled) {
-  background: var(--card-tint); color: var(--accent-dark); border: none; box-shadow: none;
+  background: var(--card-tint); color: var(--text); border: none; box-shadow: none;
   transform: none;
 }
 /* Only hide-until-hover where hovering exists — on touch there'd be no way to reveal it. */
@@ -276,7 +258,7 @@ body {
 }
 .sidebar-app-nav button:hover:not(:disabled) { transform: none; box-shadow: none; }
 .sidebar-app-nav button:hover { background: var(--card-tint); color: var(--text); }
-.sidebar-app-nav button.active { background: var(--accent-tint); color: var(--accent-dark); font-weight: 600; }
+.sidebar-app-nav button.active { background: var(--selected-tint); color: var(--text); font-weight: 600; }
 
 /* Who you're signed in as, and the way out — the sign-out sits opposite the name so it reads as
    belonging to it. Shared by the sidebar footer and the mobile drawer, which is the only place
@@ -287,17 +269,16 @@ body {
 }
 .sidebar-logout { flex: 0 0 auto; display: inline-flex; align-items: center; }
 
-/* The "plan generated" light is the one status signal in the trip list — it was a muted
-   olive that vanished against the cream background, so it's now a saturated green with a
-   ring plus an outward glow, and a distinctly dimmer idle state to contrast against. */
+/* The "plan generated" mark is the one status signal in the trip list. Planned is a solid
+   ink dot, idle a hollow ring — told apart by fill rather than by a hue that has to be seen. */
 .stage-dot {
   display: inline-block; flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%;
-  background: var(--stage-idle); box-shadow: 0 0 0 2px var(--stage-idle-ring);
+  background: transparent; box-shadow: inset 0 0 0 1.5px var(--stage-idle);
   margin-right: 10px; transition: background 0.2s, box-shadow 0.2s;
 }
 .stage-dot.planned {
   background: var(--stage-planned);
-  box-shadow: 0 0 0 2px var(--stage-planned-ring), 0 0 9px var(--stage-planned);
+  box-shadow: 0 0 0 2px var(--stage-planned-ring);
 }
 /* Only the selected trip's dot pulses — every row breathing at once would be noise. */
 .trip-list li.active .stage-dot.planned, .drawer-item.active .stage-dot.planned {
@@ -316,7 +297,7 @@ body {
   transition: background 0.2s var(--ease), color 0.2s var(--ease), box-shadow 0.2s var(--ease);
 }
 .tab:hover { background: var(--card); color: var(--text); box-shadow: var(--shadow); }
-.tab.active { background: var(--accent); color: var(--on-accent); box-shadow: var(--accent-glow); }
+.tab.active { background: var(--selected); color: var(--on-selected); box-shadow: none; }
 
 /* min-width:0 for the same reason as .main above — these are flex items too, and without
    it one over-wide thing inside a tab widens the scroll container rather than scrolling
@@ -352,7 +333,10 @@ body {
 /* Its own column, and deliberately not .narrow's: the two set padding and width against
    different boxes, and together they gave a 380px card several hundred pixels of padding. */
 .auth-screen { width: 100%; max-width: 380px; margin: 10vh auto 0; padding-inline: 22px; }
-.auth-screen h1 { text-align: center; }
+.auth-brand { display: grid; justify-items: center; gap: 8px; margin-bottom: 26px; text-align: center; }
+.auth-brand h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
+.auth-brand .brand-mark { padding: 8px; border-radius: 14px; box-shadow: var(--accent-glow); }
+.auth-tagline { margin: 0; color: var(--muted); font-size: 14px; }
 
 /* ---------- motion ----------
    One shared vocabulary: --ease for anything interactive, entrance keyframes for content
@@ -492,13 +476,13 @@ body {
 }
 .bp-barcode span { background: currentColor; }
 
-.bp-pass.upcoming { --bp-fg: var(--accent); }
-.bp-pass.today    { --bp-fg: var(--accent); }
-.bp-pass.past     { --bp-fg: var(--stage-planned); }
+.bp-pass.upcoming { --bp-fg: var(--text); }
+.bp-pass.today    { --bp-fg: var(--accent-ink); }
+.bp-pass.past     { --bp-fg: var(--muted); }
 .bp-pass.tbd      { --bp-fg: var(--muted); }
 /* Departure day earns a moving sheen; every other state stays still. */
 .bp-pass.today .bp-stub-num {
-  background: linear-gradient(100deg, var(--accent) 30%, var(--coral) 50%, var(--accent) 70%);
+  background: linear-gradient(100deg, var(--text) 30%, var(--accent-ink) 50%, var(--text) 70%);
   background-size: 200% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent;
   animation: sheen 2.6s linear infinite;
@@ -514,7 +498,7 @@ body {
   background: var(--card); border-color: var(--border-strong); color: var(--text);
   box-shadow: none; transform: none;
 }
-.bp-spread.on { background: var(--accent-tint); border-color: var(--accent); color: var(--accent-dark); }
+.bp-spread.on { background: var(--selected-tint); border-color: var(--border-strong); color: var(--text); }
 .bp-dots { display: flex; align-items: center; gap: 6px; }
 .bp-dot {
   width: 7px; height: 7px; padding: 0; border: none; border-radius: 999px;
@@ -522,7 +506,7 @@ body {
   transition: width 0.3s var(--ease-out), background 0.3s var(--ease);
 }
 .bp-dot:hover:not(:disabled) { background: var(--muted); box-shadow: none; transform: none; }
-.bp-dot.on { width: 20px; background: var(--accent); }
+.bp-dot.on { width: 20px; background: var(--text); }
 
 /* Phones get a square ticket with the stub torn off the bottom instead of the side. */
 @media (max-width: 700px) {
@@ -565,7 +549,7 @@ body {
   background: var(--card); border: 1px solid var(--border-strong); border-radius: 9px;
   padding: 8px 11px;
 }
-.time-field:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
+.time-field:focus-within { border-color: var(--text); box-shadow: var(--focus-ring); }
 .time-field input[type="time"] {
   -webkit-appearance: none; appearance: none;
   /* 1.55em is the body line-height, so the inner box matches a text input's line box and
@@ -608,38 +592,44 @@ button {
   transition: box-shadow 0.18s var(--ease), border-color 0.18s var(--ease),
               background 0.18s var(--ease), transform 0.18s var(--ease), color 0.18s var(--ease);
 }
-button:hover:not(:disabled) { border-color: var(--accent); box-shadow: var(--shadow); transform: translateY(-1px); }
+button:hover:not(:disabled) { border-color: var(--muted); box-shadow: var(--shadow); transform: translateY(-1px); }
 button:active:not(:disabled) { transform: translateY(0); transition-duration: 0.05s; }
 button:disabled { opacity: 0.45; cursor: default; }
 /* Chrome-less buttons (nav rows, card headers, icon affordances) are part of a surface
    rather than sitting on one — they tint on hover instead of lifting off the page. */
 .tab, .trip-name, .trip-del, .drawer-item, .drawer-back, .bcard-head, .day-exp-head, .leg-summary,
-.leg-drag-handle, .notif-bell, .theme-toggle, .sidebar-logout, .hamburger,
-.sidebar-app-nav button, .chip-toggle {
+.leg-drag-handle, .notif-bell, .theme-toggle, .sidebar-logout,
+.sidebar-app-nav button, .chip-toggle, .bottom-tabs button {
   transform: none;
 }
 .tab:hover:not(:disabled), .trip-name:hover:not(:disabled), .trip-del:hover:not(:disabled),
 .drawer-item:hover:not(:disabled), .drawer-back:hover:not(:disabled), .bcard-head:hover:not(:disabled), .day-exp-head:hover:not(:disabled),
 .leg-summary:hover:not(:disabled), .leg-drag-handle:hover:not(:disabled), .notif-bell:hover:not(:disabled),
 .theme-toggle:hover:not(:disabled), .sidebar-logout:hover:not(:disabled),
-.hamburger:hover:not(:disabled), .sidebar-app-nav button:hover:not(:disabled),
+.sidebar-app-nav button:hover:not(:disabled),
 .chip-toggle:hover:not(:disabled) {
   transform: none;
 }
 button.primary {
-  background: var(--accent); border-color: var(--accent); color: var(--on-accent);
-  box-shadow: var(--accent-glow);
+  background: var(--selected); border-color: var(--selected); color: var(--on-selected);
 }
-button.primary:hover:not(:disabled) { background: var(--accent-dark); border-color: var(--accent-dark); }
+button.primary:hover:not(:disabled) { background: var(--selected-hover); border-color: var(--selected-hover); }
+/* The one "do this next" action on a screen — amber under ink, like a highlighted line. Use it
+   once per screen at most; everything else that matters is .primary. */
+button.cta {
+  background: var(--accent); border-color: var(--accent-dark); color: var(--on-accent);
+  font-weight: 650; box-shadow: var(--accent-glow);
+}
+button.cta:hover:not(:disabled) { background: var(--accent-dark); border-color: var(--accent-dark); }
 button.danger { color: var(--danger); }
 button.danger:hover:not(:disabled) { border-color: var(--danger); }
 button.small { padding: 4px 10px; font-size: 12px; border-radius: 7px; }
 button.inline { margin-left: 8px; }
 button.linkbtn, a.linkbtn {
   display: inline-block; background: var(--card); border: 1px solid var(--border-strong);
-  border-radius: 9px; padding: 6px 12px; color: var(--accent-dark); text-decoration: none; font-weight: 500;
+  border-radius: 9px; padding: 6px 12px; color: var(--text); text-decoration: none; font-weight: 500;
 }
-a.linkbtn:hover { border-color: var(--accent); box-shadow: var(--shadow); }
+a.linkbtn:hover { border-color: var(--muted); box-shadow: var(--shadow); }
 
 /* ---------- inputs ---------- */
 input, select, textarea {
@@ -647,7 +637,7 @@ input, select, textarea {
   border-radius: 9px; padding: 8px 11px; font-size: 13px; font-family: inherit;
 }
 input:focus, select:focus, textarea:focus {
-  outline: none; border-color: var(--accent); box-shadow: var(--focus-ring);
+  outline: none; border-color: var(--text); box-shadow: var(--focus-ring);
 }
 textarea { width: 100%; resize: vertical; }
 ::placeholder { color: var(--placeholder); }
@@ -665,7 +655,7 @@ h3 {
   font-size: 12px; margin: 18px 0 6px; color: var(--muted);
   text-transform: uppercase; letter-spacing: 0.6px;
 }
-a { color: var(--accent-dark); }
+a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: from-font; }
 .hint { color: var(--muted); font-size: 12px; }
 .grow { width: 100%; }
 .nowrap { white-space: nowrap; }
@@ -738,7 +728,7 @@ a { color: var(--accent-dark); }
   display: inline-flex; align-items: center; justify-content: center;
   color: var(--muted); transition: color 0.15s var(--ease);
 }
-.plink:hover .pmark { color: var(--accent-dark); }
+.plink:hover .pmark { color: var(--text); }
 
 .finder {
   background: var(--card); border: 1px solid var(--border); border-radius: 14px;
@@ -788,13 +778,13 @@ a { color: var(--accent-dark); }
   padding: 9px 12px; border-radius: 10px; margin: 8px 0; font-size: 13px;
 }
 .alert.type-overload { border-left-color: var(--danger); }
-.alert.type-early_wake { border-left-color: var(--accent); }
-.alert.type-rest_needed { border-left-color: var(--olive-bright); }
+.alert.type-early_wake { border-left-color: var(--warn); }
+.alert.type-rest_needed { border-left-color: var(--warn); }
 .alert.small { font-size: 12px; padding: 5px 10px; }
 
 .chip {
   font-size: 11px; padding: 3px 10px; border-radius: 999px;
-  background: var(--accent-tint); color: var(--accent-dark); font-weight: 600;
+  background: var(--chip-bg); color: var(--text); font-weight: 600;
 }
 
 /* ---------- todos ---------- */
@@ -809,7 +799,7 @@ a { color: var(--accent-dark); }
 .todo:hover { transform: translateX(2px); border-color: var(--border-strong); }
 .todo.done { opacity: 0.55; box-shadow: none; }
 .todo.done .todo-text { text-decoration: line-through; }
-.todo input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--accent); }
+.todo input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--selected); }
 .todo-lead { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .todo-meta { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .todo-actions { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
@@ -941,7 +931,7 @@ a { color: var(--accent-dark); }
 .map-tool-btn:hover:not(:disabled) {
   background: var(--card-tint); border: none; box-shadow: none; transform: none;
 }
-.map-tool-btn.active { background: var(--accent-tint); color: var(--accent-dark); }
+.map-tool-btn.active { background: var(--selected-tint); color: var(--text); }
 .map-settings-panel {
   position: absolute; bottom: 0; right: calc(100% + 8px); min-width: 132px;
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
@@ -959,7 +949,7 @@ a { color: var(--accent-dark); }
 .map-settings-item:hover:not(:disabled) {
   background: var(--card-tint); border: none; box-shadow: none; transform: none;
 }
-.map-settings-item.active { background: var(--accent-tint); color: var(--accent-dark); font-weight: 600; }
+.map-settings-item.active { background: var(--selected-tint); color: var(--text); font-weight: 600; }
 
 .map-legend-bar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -967,7 +957,7 @@ a { color: var(--accent-dark); }
 }
 .map-legend-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .map-legend-bar .legend { margin: 0; justify-content: flex-start; }
-.dot.route { background: repeating-linear-gradient(90deg, var(--shared) 0 3px, transparent 3px 6px); border-radius: 0; }
+.dot.route { background: repeating-linear-gradient(90deg, var(--route) 0 3px, transparent 3px 6px); border-radius: 0; }
 /* Leaflet's numbered city pins: the label is a permanent centred tooltip, so strip the
    default tooltip chrome and leave just the digit. */
 .leg-pin-label {
@@ -1007,11 +997,11 @@ a { color: var(--accent-dark); }
 .place-card-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 5px; }
 .place-card-jump {
   padding: 5px 10px; font-size: 11px; border-radius: 7px;
-  background: var(--accent-tint); color: var(--accent-dark);
+  background: var(--chip-bg); color: var(--text);
   border: 1px solid transparent; box-shadow: none; font-weight: 600;
 }
 .place-card-jump:hover:not(:disabled) {
-  background: var(--accent); color: var(--on-accent); border-color: var(--accent); box-shadow: none;
+  background: var(--selected); color: var(--on-selected); border-color: var(--selected); box-shadow: none;
 }
 .thumb-cell { width: 66px; }
 .place-thumb { width: 58px; height: 44px; object-fit: cover; border-radius: 8px; display: block; box-shadow: var(--shadow); }
@@ -1055,7 +1045,7 @@ a { color: var(--accent-dark); }
   width: 34px; height: 34px; padding: 0; border-radius: 9px;
   background: var(--card); border: 1px solid var(--border-strong); color: var(--muted);
 }
-.rail-stub-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-dark); box-shadow: none; transform: none; }
+.rail-stub-btn:hover:not(:disabled) { border-color: var(--muted); color: var(--text); box-shadow: none; transform: none; }
 .rail-stub-label {
   margin-top: 6px; writing-mode: vertical-rl; font-size: 10px; letter-spacing: 0.1em;
   text-transform: uppercase; color: var(--muted); user-select: none;
@@ -1071,9 +1061,9 @@ a { color: var(--accent-dark); }
 .rail-count {
   margin-left: 5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
   display: inline-flex; align-items: center; justify-content: center;
-  font-size: 10px; font-weight: 700; background: var(--warn); color: var(--on-accent);
+  font-size: 10px; font-weight: 700; background: var(--warn); color: var(--on-warn);
 }
-.rail-tabs button.active .rail-count { background: var(--on-accent); color: var(--accent); }
+.rail-tabs button.active .rail-count { background: var(--on-selected); color: var(--selected); }
 .rail-stub-btn .rail-count { position: absolute; top: -5px; right: -5px; margin: 0; }
 @media (prefers-reduced-motion: reduce) { .advisor { transition: none; } }
 /* The advisor sits beside the days only where both fit: it holds 350px whatever happens,
@@ -1104,16 +1094,19 @@ a { color: var(--accent-dark); }
 .wake, .alarm { font-size: 12px; color: var(--muted); }
 .alarm { margin-left: auto; }
 .alarm + .wake { margin-left: 10px; }
-.wake.early, .alarm.early { color: var(--coral); font-weight: 600; }
-.alarm-reason { font-size: 12px; color: var(--coral); margin-top: 3px; }
+.wake.early, .alarm.early { color: var(--warn); font-weight: 600; }
+.alarm-reason { font-size: 12px; color: var(--warn); margin-top: 3px; }
 .items { list-style: none; padding: 0; margin: 8px 0 0; }
 .item { display: flex; gap: 8px; padding: 6px 0; align-items: baseline; border-bottom: 1px dashed var(--border); }
 .item:last-child { border-bottom: none; }
-.item .time { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 44px; font-weight: 600; font-size: 12px; }
-.item.kind-rest { color: var(--olive); }
-.item.kind-transit, .item.kind-flight { color: var(--transit); }
+.item .time {
+  color: var(--text); font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  min-width: 46px; font-weight: 650; font-size: 12.5px; letter-spacing: -0.02em;
+}
+.item.kind-rest { color: var(--muted); }
+.item.kind-transit, .item.kind-flight { color: var(--text); }
 .item-details { font-size: 12px; color: var(--muted); margin-top: 2px; font-weight: 400; }
-.item-tip { font-size: 12px; color: var(--olive); margin-top: 2px; }
+.item-tip { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
 /* ---------- plan: day navigation, manual building, insights ---------- */
 .plan-head { align-items: flex-start; gap: 10px; flex-wrap: wrap; }
@@ -1139,7 +1132,7 @@ a { color: var(--accent-dark); }
               border-color 0.18s var(--ease), opacity 0.18s var(--ease);
 }
 .day-nav-arrow:hover:not(:disabled) {
-  background: var(--accent-tint); border-color: var(--accent); color: var(--accent-dark);
+  background: var(--selected-tint); border-color: var(--border-strong); color: var(--text);
   box-shadow: none; transform: none;
 }
 .day-nav-arrow:disabled { opacity: 0.25; }
@@ -1172,16 +1165,15 @@ a { color: var(--accent-dark); }
   background: var(--card); border: 1px solid var(--border-strong); color: var(--muted);
   font-size: 12px; line-height: 1.25; min-width: 92px; position: relative;
 }
-.day-chip:hover:not(:disabled) { border-color: var(--accent); box-shadow: none; transform: none; }
-.day-chip.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.day-chip.drag-over { border-color: var(--olive-bright); border-style: dashed; }
+.day-chip:hover:not(:disabled) { border-color: var(--muted); box-shadow: none; transform: none; }
+.day-chip.active { background: var(--selected); border-color: var(--selected); color: var(--on-selected); }
+.day-chip.drag-over { border-color: var(--accent-ink); border-style: dashed; }
 .day-chip-dow { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.8; }
 .day-chip-date { font-weight: 700; font-size: 13px; color: inherit; }
 .day-chip-city { font-size: 11px; opacity: 0.85; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.day-chip-count {
-  position: absolute; top: 6px; right: 8px; font-size: 10px; font-weight: 700;
-  opacity: 0.65; font-variant-numeric: tabular-nums;
-}
+/* The count says what it counts ("3 stops") — a bare number in the corner read as a date. */
+.day-chip-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; justify-self: stretch; }
+.day-chip-count { font-size: 10px; font-weight: 600; opacity: 0.75; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .day-card-full { animation: none; }
 .day-card-full:hover { box-shadow: var(--shadow); border-color: var(--border); }
 .day-card-full .day-head { flex-wrap: wrap; }
@@ -1194,8 +1186,8 @@ a { color: var(--accent-dark); }
   padding: 4px 11px; border-radius: 999px; font-size: 12px;
   background: var(--card-tint); border: 1px solid var(--border-strong); color: var(--muted);
 }
-.transport-chip:hover:not(:disabled) { border-color: var(--accent); box-shadow: none; transform: none; }
-.transport-chip.unset { border-style: dashed; color: var(--coral); }
+.transport-chip:hover:not(:disabled) { border-color: var(--muted); box-shadow: none; transform: none; }
+.transport-chip.unset { border-style: dashed; color: var(--warn); }
 .transport-chip strong { color: var(--text); }
 
 .day-edit-row { display: flex; gap: 10px; align-items: flex-end; margin: 8px 0 4px; flex-wrap: wrap; }
@@ -1205,7 +1197,7 @@ a { color: var(--accent-dark); }
 .plan-items { margin-top: 10px; }
 .plan-row { list-style: none; }
 .plan-row .item { border-bottom: none; padding: 7px 4px; border-radius: 10px; position: relative; }
-.plan-row .item.selected { background: var(--accent-tint); box-shadow: inset 0 0 0 1px var(--accent); }
+.plan-row .item.selected { background: var(--selected-tint); box-shadow: inset 0 0 0 1px var(--border-strong); }
 /* The row the card came from stays as a dimmed outline of the space it is holding, so the list
    doesn't collapse and re-flow under the finger mid-drag. */
 .plan-row .item.dragging {
@@ -1281,7 +1273,7 @@ a { color: var(--accent-dark); }
   width: 26px; height: 26px; align-self: center; background: none; border: none;
   box-shadow: none; color: var(--muted);
 }
-.item-info:hover:not(:disabled) { background: var(--accent-tint); border: none; box-shadow: none; color: var(--accent-dark); transform: none; }
+.item-info:hover:not(:disabled) { background: var(--selected-tint); border: none; box-shadow: none; color: var(--text); transform: none; }
 
 .item-edit { flex: 1; min-width: 0; display: grid; gap: 6px; }
 .item-edit-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -1319,14 +1311,14 @@ a { color: var(--accent-dark); }
    place something is about to go rather than as a label that lit up. */
 .drop-end.drag-over {
   border-color: var(--accent); border-style: solid; background: var(--accent-tint);
-  color: var(--accent-dark); padding: 20px 12px;
+  color: var(--text); padding: 20px 12px;
 }
 
 .plan-tray {
   background: var(--card-tint); border: 1px dashed var(--border-strong);
   border-radius: 14px; padding: 12px 14px; margin: 14px 0 8px;
 }
-.plan-tray.drag-over { border-color: var(--olive-bright); background: var(--card); }
+.plan-tray.drag-over { border-color: var(--accent-ink); background: var(--card); }
 .plan-tray h3 { margin: 0; }
 .plan-tray .row { gap: 10px; flex-wrap: wrap; align-items: baseline; }
 .tray-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-top: 10px; }
@@ -1373,7 +1365,7 @@ a { color: var(--accent-dark); }
   font-size: 13px; line-height: 1.5; padding: 8px 11px; border-radius: 12px;
   max-width: 88%; white-space: pre-wrap; overflow-wrap: anywhere;
 }
-.chat-msg.user { background: var(--accent-tint); color: var(--accent-dark); justify-self: end; border-bottom-right-radius: 4px; }
+.chat-msg.user { background: var(--selected-tint); color: var(--text); justify-self: end; border-bottom-right-radius: 4px; }
 .chat-msg.assistant { background: var(--card-tint); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
 .chat-msg.pending { color: var(--muted); }
 
@@ -1421,8 +1413,8 @@ a { color: var(--accent-dark); }
   font-size: 12px; padding: 6px 8px; border-radius: 999px;
   background: var(--card); border: 1px solid var(--border-strong); color: var(--muted);
 }
-.rail-tabs button:hover:not(:disabled) { border-color: var(--accent); box-shadow: none; transform: none; }
-.rail-tabs button.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.rail-tabs button:hover:not(:disabled) { border-color: var(--muted); box-shadow: none; transform: none; }
+.rail-tabs button.active { background: var(--selected); border-color: var(--selected); color: var(--on-selected); }
 /* The day's own read, at the top of the rail. Short by construction — three points at most. */
 .day-advice { display: grid; gap: 8px; margin-bottom: 14px; }
 .day-advice h3 { margin: 0; }
@@ -1433,10 +1425,10 @@ a { color: var(--accent-dark); }
   letter-spacing: 0.06em; border-radius: 999px; padding: 3px 10px;
   background: var(--card-tint); color: var(--muted); border: 1px solid var(--border-strong);
 }
-.day-load.load-light { color: var(--olive); border-color: var(--olive); }
-.day-load.load-comfortable { color: var(--olive); border-color: var(--olive); }
-.day-load.load-full { color: var(--accent-dark); border-color: var(--accent); }
-.day-load.load-too-much { color: var(--danger); border-color: var(--danger); }
+.day-load.load-light { color: var(--muted); }
+.day-load.load-comfortable { color: var(--text); }
+.day-load.load-full { color: var(--warn); border-color: var(--warn); }
+.day-load.load-too-much { color: var(--on-danger); background: var(--danger); border-color: var(--danger); }
 
 /* The whole-trip review keeps its place but folds away — reading twenty-one days of notes to
    find the one about today was the actual complaint. */
@@ -1457,9 +1449,9 @@ a { color: var(--accent-dark); }
 
 .alert-date {
   background: none; border: none; box-shadow: none; padding: 0; border-radius: 0;
-  font-weight: 700; font-size: inherit; color: var(--accent-dark); text-decoration: underline;
+  font-weight: 700; font-size: inherit; color: var(--text); text-decoration: underline;
 }
-.alert-date:hover:not(:disabled) { background: none; border: none; box-shadow: none; transform: none; color: var(--accent); }
+.alert-date:hover:not(:disabled) { background: none; border: none; box-shadow: none; transform: none; color: var(--muted); }
 
 .insight-panel { display: grid; gap: 10px; }
 .insight-head { display: flex; align-items: flex-start; gap: 8px; }
@@ -1486,7 +1478,7 @@ a { color: var(--accent-dark); }
 .survey-legs { display: grid; gap: 14px; margin-bottom: 16px; }
 .survey-leg-head { font-size: 13px; margin-bottom: 6px; }
 .survey-hint {
-  margin-left: 8px; font-size: 11px; color: var(--olive);
+  margin-left: 8px; font-size: 11px; color: var(--muted);
   background: var(--card-tint); border-radius: 999px; padding: 2px 8px;
 }
 .survey-modes { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -1515,7 +1507,7 @@ a { color: var(--accent-dark); }
 .import-row .grow { display: grid; gap: 2px; min-width: 0; }
 .import-row strong { font-weight: 600; }
 .import-meta { font-size: 12px; color: var(--muted); }
-.import-trip { border-left: 3px solid var(--accent); }
+.import-trip { border-left: 3px solid var(--border-strong); }
 /* Already in the trip: shown rather than hidden, so you can see the whole of what was understood. */
 .import-row.already { background: var(--card-tint); opacity: 0.75; }
 /* A pin's own note, in the Google-Maps-list import review. Distinguished from the address
@@ -1523,7 +1515,7 @@ a { color: var(--accent-dark); }
 /* Logical, not left: these notes are frequently RTL (the list that prompted the feature is in
    Hebrew), and dir="auto" flips the text — the accent bar has to follow it. */
 .import-note {
-  font-size: 12px; color: var(--olive); margin-top: 2px;
+  font-size: 12px; color: var(--muted); margin-top: 2px;
   padding-inline-start: 8px; border-inline-start: 2px solid var(--border-strong); white-space: pre-wrap;
 }
 .import-badge {
@@ -1548,8 +1540,8 @@ a { color: var(--accent-dark); }
 .pcard:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); border-color: var(--border-strong); }
 /* Selected card ↔ selected map pin are the same state, so they share the accent ring. */
 .pcard.selected {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent), var(--shadow-lg);
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--text), var(--shadow-lg);
 }
 /* Category stripe down the photo's leading edge, matching that category's map-pin colour. */
 .pcard-cat { position: absolute; top: 0; left: 0; width: 5px; height: 160px; z-index: 1; }
@@ -1566,8 +1558,8 @@ a { color: var(--accent-dark); }
    pulled it out of a chat". */
 .pcard-note { display: flex; gap: 6px; align-items: flex-start; }
 .pcard-note-mark { flex: 0 0 auto; margin-top: 3px; color: var(--muted); display: inline-flex; }
-.pcard-note-mark.ai { color: var(--accent); }
-.pcard-note-mark.import { color: var(--olive); }
+.pcard-note-mark.ai { color: var(--muted); }
+.pcard-note-mark.import { color: var(--muted); }
 .pcard-note textarea {
   flex: 1; min-width: 0; resize: none; overflow: hidden;
   font-size: 12px; line-height: 1.45; color: var(--muted);
@@ -1575,7 +1567,7 @@ a { color: var(--accent-dark); }
   border-color: transparent; background: transparent;
 }
 .pcard-note textarea:hover { border-color: var(--border-strong); background: var(--card); }
-.pcard-note textarea:focus { border-color: var(--accent); background: var(--card); color: var(--text); }
+.pcard-note textarea:focus { border-color: var(--text); background: var(--card); color: var(--text); }
 .pcard-note textarea::placeholder { color: var(--placeholder); }
 
 .pcard-controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
@@ -1583,7 +1575,7 @@ a { color: var(--accent-dark); }
 /* The city decides which days a place can be scheduled in, so it leads on its own row rather
    than sharing one with the category. Untagged is stated, not left as a blank-looking select. */
 .pcard-city { flex: 0 0 100%; font-weight: 600; }
-.pcard-city.unset { border-style: dashed; border-color: var(--coral); color: var(--coral); font-weight: 500; }
+.pcard-city.unset { border-style: dashed; border-color: var(--warn); color: var(--warn); font-weight: 500; }
 .group-head { align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .group-head h3 { margin: 16px 0 8px; }
 .pcard-actions { margin-top: auto; }
@@ -1600,23 +1592,24 @@ a { color: var(--accent-dark); }
   animation: pop 0.18s var(--ease-out) both;
 }
 .autocomplete li { padding: 8px 10px; border-radius: 7px; cursor: pointer; font-size: 13px; transition: background 0.15s var(--ease), color 0.15s var(--ease); }
-.autocomplete li:hover, .autocomplete li.active { background: var(--accent-tint); color: var(--accent-dark); }
+.autocomplete li:hover, .autocomplete li.active { background: var(--selected-tint); color: var(--text); }
 .filter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip-toggle {
   background: var(--card); border: 1px solid var(--border-strong); color: var(--muted);
   border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 500;
 }
-.chip-toggle:hover:not(:disabled) { border-color: var(--accent); box-shadow: none; }
-.chip-toggle.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.chip-toggle:hover:not(:disabled) { border-color: var(--muted); box-shadow: none; }
+.chip-toggle.active { background: var(--selected); border-color: var(--selected); color: var(--on-selected); }
 
 .icon-btn {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   width: 34px; height: 34px; padding: 0; flex: 0 0 auto;
 }
-.icon-btn.active { border-color: var(--accent); color: var(--accent-dark); background: var(--accent-tint); }
+.icon-btn.active { border-color: var(--border-strong); color: var(--text); background: var(--selected-tint); }
 .icon-btn .badge-dot {
   position: absolute; top: 5px; right: 5px; width: 7px; height: 7px;
-  border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--card);
+  border-radius: 50%; background: var(--accent); border: 1px solid var(--accent-ink);
+  box-shadow: 0 0 0 1.5px var(--card);
 }
 
 input.subtle, select.subtle { border-color: transparent; background: transparent; padding: 3px 4px; font-size: 12px; color: var(--muted); }
@@ -1715,7 +1708,7 @@ input.subtle:hover, input.subtle:focus, select.subtle:hover, select.subtle:focus
 .exp-stat.grow { flex: 1; min-width: 220px; }
 .exp-num { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; }
 .budget-bar { height: 12px; background: var(--track); border-radius: 999px; overflow: hidden; }
-.budget-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.3s; min-width: 0; }
+.budget-fill { height: 100%; background: var(--meter); border-radius: 999px; transition: width 0.3s; min-width: 0; }
 .budget-fill.over { background: var(--danger); }
 .over-text { color: var(--danger); }
 .exp-breakdowns {
@@ -1738,9 +1731,9 @@ input.subtle:hover, input.subtle:focus, select.subtle:hover, select.subtle:focus
   padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap;
   background: var(--card-tint); border: 1px solid var(--border-strong); color: var(--muted);
 }
-.user-chip.status-pending { border-color: var(--accent); color: var(--accent-dark); }
+.user-chip.status-pending { border-color: var(--warn); color: var(--warn); }
 .user-chip.status-rejected { border-style: dashed; }
-.user-chip.role { background: var(--accent-tint); border-color: var(--accent); color: var(--accent-dark); }
+.user-chip.role { background: var(--chip-bg); border-color: var(--border); color: var(--text); }
 .user-actions { margin-top: 9px; }
 
 /* Setting someone's password: the value is meant to be read off the screen and handed over,
@@ -1750,7 +1743,7 @@ input.subtle:hover, input.subtle:focus, select.subtle:hover, select.subtle:focus
   font-variant-numeric: tabular-nums; letter-spacing: 0.02em; min-width: 0;
 }
 .pw-reset .hint { margin: 7px 0 0; }
-.pw-reset .hint.ok { color: var(--stage-planned); }
+.pw-reset .hint.ok { color: var(--good); }
 
 /* ---------- one card per day of spending ---------- */
 /* The flat list of expenses was every row at the same weight, so "what did Tuesday cost"
@@ -1886,8 +1879,8 @@ input.subtle:hover, input.subtle:focus, select.subtle:hover, select.subtle:focus
   display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch;
 }
 .usage-bar { border-radius: 3px 3px 0 0; min-height: 1px; }
-.usage-bar.in { background: var(--accent); }
-.usage-bar.out { background: var(--olive-bright); }
+.usage-bar.in { background: var(--series-1); }
+.usage-bar.out { background: var(--series-2); }
 .usage-day { font-size: 9px; color: var(--muted); text-align: center; margin-top: 3px; }
 details summary { cursor: pointer; margin: 8px 0 4px; }
 
@@ -1915,7 +1908,7 @@ details summary { cursor: pointer; margin: 8px 0 4px; }
 }
 /* Everything after the modal's own heading scrolls inside it rather than growing the box. */
 .modal > .modal-scroll { overflow-y: auto; min-height: 0; margin: 0 -22px; padding: 0 22px; }
-.modal h3 { margin: 0 0 8px; color: var(--coral); text-transform: none; letter-spacing: 0; font-size: 15px; }
+.modal h3 { margin: 0 0 8px; color: var(--text); text-transform: none; letter-spacing: 0; font-size: 15px; }
 .modal p { margin: 0 0 16px; font-size: 13px; }
 .modal-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
@@ -1945,7 +1938,6 @@ details summary { cursor: pointer; margin: 8px 0 4px; }
 }
 
 /* ---------- mobile menu drawer ---------- */
-.hamburger { display: none; }
 .crumb { display: none; }
 .drawer-overlay {
   position: fixed; inset: 0; background: var(--overlay); z-index: 1200;
@@ -1987,11 +1979,22 @@ details summary { cursor: pointer; margin: 8px 0 4px; }
   padding: 10px 12px; border-radius: 10px; font-size: 14px; color: var(--text);
 }
 .drawer-item:hover:not(:disabled) { background: var(--card-tint); border: none; box-shadow: none; }
-.drawer-item.active { background: var(--accent-tint); color: var(--accent-dark); font-weight: 600; }
+.drawer-item.active { background: var(--selected-tint); color: var(--text); font-weight: 600; }
 
 /* ---------- leaflet ---------- */
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--card); color: var(--text); }
-.leaflet-popup-content a { color: var(--accent-dark); }
+.leaflet-popup-content a { color: var(--link); }
+/* OpenStreetMap has no dark tiles. Inverting the light ones and turning the hue back is the
+   standard trick, scoped to the tile pane so pins, the route and popups keep their colours;
+   the dimming keeps a white-hot street grid from glaring at night. */
+:root[data-theme="dark"] .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.88) contrast(0.92) saturate(0.6);
+}
+:root[data-theme="dark"] .leaflet-container { background: var(--bg); }
+.leaflet-bar a, .leaflet-bar a:hover { background: var(--card); color: var(--text); border-bottom-color: var(--border); }
+.leaflet-bar { border-color: var(--border-strong) !important; }
+:root[data-theme="dark"] .leaflet-control-attribution { background: var(--card); color: var(--muted); }
+:root[data-theme="dark"] .leaflet-control-attribution a { color: var(--text); }
 
 /* ---------- google maps info window ----------
    Google renders the bubble itself (always white) and we render the content inside it, so
@@ -2008,7 +2011,7 @@ details summary { cursor: pointer; margin: 8px 0 4px; }
 .gm-style .gm-style-iw-d > div { padding: 0 !important; }
 .gm-style .gm-style-iw-tc::after { background: var(--card) !important; }
 .gm-style .gm-style-iw-c, .gm-style .gm-style-iw-d { color: var(--text) !important; }
-.gm-style .gm-style-iw-c a { color: var(--accent-dark) !important; }
+.gm-style .gm-style-iw-c a { color: var(--link) !important; }
 
 /* Google puts the close button in a header row above the content, which pushed the photo
    down and left a dead band across the top of the card. Collapse that row to zero height
@@ -2036,27 +2039,22 @@ details summary { cursor: pointer; margin: 8px 0 4px; }
 
   /* Phones have no gutter, so the full artwork would sit behind body text. Keep a single
      narrow grove down one edge as a hint of it, and drop the skyline entirely. */
-  .backdrop { left: 0; opacity: calc(var(--backdrop-opacity) * 0.55); }
   .backdrop-city { display: none; }
   .backdrop-bamboo.left { display: none; }
   .backdrop-bamboo.right { width: 84px; }
 
-  /* Sidebar becomes a slim top bar: hamburger + "trip › page" breadcrumb.
-     Brand, new-trip and the trip switcher all live in the drawer. */
+  /* Sidebar becomes a slim top bar: the "trip › page" breadcrumb and the tools.
+     Brand, new-trip and the trip switcher all live in the drawer, which More opens. */
   .sidebar {
     width: 100%; min-width: 0; flex-direction: row; align-items: center; gap: 8px;
     padding: 8px 10px; padding-top: calc(8px + env(safe-area-inset-top));
     border-right: none; border-bottom: 1px solid var(--border);
   }
   .sidebar h1, .sidebar > button.primary, .trip-list, .sidebar-footer { display: none; }
-  /* On mobile the tools ride in the hamburger/crumb row instead of floating over it. */
+  /* On mobile the tools ride in the crumb row instead of floating over it. */
   .sidebar-tools { position: relative; top: auto; right: auto; flex: 0 0 auto; }
   /* On mobile the cluster sits at the row's right edge, so the panel must open leftward. */
   .notif-panel { left: auto; right: -8px; }
-  .hamburger {
-    display: inline-flex; align-items: center; justify-content: center;
-    padding: 6px 10px; font-size: 16px; line-height: 1; border-radius: 9px;
-  }
   .crumb {
     display: block; flex: 1; min-width: 0;
     font-size: 14px; font-weight: 600; line-height: 1.2;
@@ -2064,10 +2062,11 @@ details summary { cursor: pointer; margin: 8px 0 4px; }
   }
   .crumb-sep { color: var(--muted); font-weight: 400; margin: 0 2px; }
 
-  /* The drawer is the navigation on phones — no tab row */
+  /* The bottom bar (and the drawer behind More) is the navigation on phones — no tab row */
   .tabs { display: none; }
 
-  .pad { padding: 10px 12px calc(28px + env(safe-area-inset-bottom)); }
+  /* The bottom bar takes the safe-area inset now, so content only needs its own breathing room. */
+  .pad { padding: 10px 12px 28px; }
   .banner { margin: 6px 12px 0; padding: 7px 12px; font-size: 12px; border-radius: 8px; }
 
   .map-frame { border-radius: 12px; height: clamp(260px, 40vh, 340px); }
@@ -2114,8 +2113,11 @@ svg.lucide { flex: 0 0 auto; vertical-align: -0.15em; }
   .sidebar h1 { display: flex; align-items: center; gap: 7px; }
 }
 .drawer-head h1 { display: flex; align-items: center; gap: 7px; }
-.brand-mark { color: var(--accent); }
-.ai-mark { color: var(--accent); vertical-align: -0.1em; }
+.brand-mark {
+  color: var(--on-accent); background: var(--accent); border-radius: 7px;
+  padding: 3px; box-sizing: content-box; flex: 0 0 auto;
+}
+.ai-mark { color: currentColor; opacity: 0.8; vertical-align: -0.1em; }
 .drawer-item { gap: 8px; }
 .bcard-head, .leg-summary { gap: 9px; }
 /* Chevrons rotate rather than swapping glyphs, so expanding a card animates. */
@@ -2165,13 +2167,13 @@ svg.lucide { flex: 0 0 auto; vertical-align: -0.15em; }
   background: var(--card); color: var(--text); border: 1px solid var(--border-strong);
   border-radius: 9px; padding: 8px 11px; font-size: 13px; text-align: left; font-weight: 400;
 }
-.drp-field.open, .drp-field:focus-visible { border-color: var(--accent); box-shadow: var(--focus-ring); }
+.drp-field.open, .drp-field:focus-visible { border-color: var(--text); box-shadow: var(--focus-ring); }
 .drp-field:hover:not(:disabled) { transform: none; }
 .drp-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drp-placeholder { color: var(--placeholder); }
 .drp-nights {
   flex: 0 0 auto; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
-  background: var(--accent-tint); color: var(--accent-dark);
+  background: var(--chip-bg); color: var(--text);
 }
 .drp-clear { flex: 0 0 auto; color: var(--muted); font-size: 12px; padding: 0 2px; cursor: pointer; }
 .drp-clear:hover { color: var(--danger); }
@@ -2206,11 +2208,11 @@ svg.lucide { flex: 0 0 auto; vertical-align: -0.15em; }
 .drp-day:hover:not(:disabled) { background: var(--card-tint); border: none; box-shadow: none; transform: none; }
 .drp-day.today { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 /* Range fill sits behind the endpoints, which get the solid accent chip. */
-.drp-day.in { background: var(--accent-tint); color: var(--accent-dark); }
-.drp-day.sel { background: var(--accent); color: var(--on-accent); font-weight: 700; border-radius: 8px; }
+.drp-day.in { background: var(--selected-tint); color: var(--text); }
+.drp-day.sel { background: var(--selected); color: var(--on-selected); font-weight: 700; border-radius: 8px; }
 .drp-day.from { border-radius: 8px 0 0 8px; }
 .drp-day.to { border-radius: 0 8px 8px 0; }
-.drp-day.sel:hover:not(:disabled) { background: var(--accent-dark); }
+.drp-day.sel:hover:not(:disabled) { background: var(--selected-hover); }
 
 /* No mobile overrides for the picker: how many month grids fit is a question about the
    calendar's own width, not the viewport's shape, so the component decides it (see
@@ -2263,3 +2265,117 @@ svg.lucide { flex: 0 0 auto; vertical-align: -0.15em; }
      letting the blanket 0.01ms rule spin them imperceptibly fast. */
   .ringing, .spin-slow, .pulse { animation: none !important; }
 }
+
+/* ---------- phone bottom tab bar ----------
+   A flex item after <main>, not position:fixed: .app is a column on phones and <main> scrolls
+   inside it, so the bar never covers content and the keyboard doesn't drag it up the screen. */
+.bottom-tabs { display: none; }
+@media (max-width: 768px) {
+  .bottom-tabs {
+    display: flex; flex: 0 0 auto; position: relative; z-index: 2;
+    background: var(--card); border-top: 1px solid var(--border);
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+  }
+  .bottom-tabs button {
+    flex: 1 1 0; min-width: 0; min-height: 50px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    background: none; border: none; box-shadow: none; border-radius: 12px; padding: 4px 2px;
+    color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.01em;
+  }
+  .bottom-tabs button:hover:not(:disabled) { border: none; background: none; box-shadow: none; color: var(--text); }
+  /* Selection is the neutral ink pill, not the accent: the accent is kept for "do this / now". */
+  .bottom-tabs button svg {
+    box-sizing: content-box; padding: 3px 14px; border-radius: 999px;
+    transition: background-color 0.2s var(--ease), color 0.2s var(--ease);
+  }
+  .bottom-tabs button.active { color: var(--text); }
+  .bottom-tabs button.active svg { background: var(--selected-tint); }
+}
+
+/* ---------- today (Overview while a trip is under way) ---------- */
+.today-card {
+  display: grid; gap: 14px; margin: 0 0 18px; padding: 16px 18px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 18px; box-shadow: var(--shadow);
+}
+.today-head { display: grid; gap: 2px; }
+.today-kicker {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted);
+}
+.today-city { margin: 0; font-size: 26px; line-height: 1.15; letter-spacing: -0.02em; }
+.today-next {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; column-gap: 12px; row-gap: 4px;
+  padding: 12px 14px; border-radius: 14px; background: var(--card-tint); border: 1px solid var(--border);
+}
+.today-next.now { background: var(--accent-tint); border-color: var(--accent); }
+.today-pill {
+  grid-column: 1 / -1; justify-self: start; padding: 2px 9px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  background: var(--selected); color: var(--on-selected);
+}
+.today-next.now .today-pill { background: var(--accent); color: var(--on-accent); }
+.today-time { font: 600 19px/1.2 var(--font-mono); font-variant-numeric: tabular-nums; }
+.today-title { font-size: 17px; font-weight: 650; line-height: 1.3; }
+.today-details { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--muted); }
+.today-empty { margin: 0; color: var(--muted); }
+.today-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.today-fact { display: flex; align-items: flex-start; gap: 9px; }
+.today-fact > svg { margin-top: 3px; color: var(--muted); }
+.today-fact strong { display: block; font-variant-numeric: tabular-nums; }
+.today-fact.warn > svg, .today-fact.warn strong { color: var(--warn); }
+.today-sub { display: block; font-size: 12px; color: var(--muted); }
+.today-open { justify-self: start; }
+
+/* ---------- a page that crashed (ErrorBoundary) ---------- */
+.crash-card {
+  padding: 18px 20px; background: var(--card); border: 1px solid var(--border);
+  border-radius: 14px; box-shadow: var(--shadow);
+}
+.crash-card h2 { margin-top: 0; color: var(--danger); }
+.crash-detail { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+
+/* ---------- ranked bars (Expenses → By city) ----------
+   One neutral ink, biggest first: a second category that must not borrow the chart hues.
+   Thin bars with rounded data-ends, the label and amount directly on the row. */
+.ranked-bars { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 10px; }
+.ranked-bars li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: baseline; margin: 0;
+}
+.rb-label { font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rb-value { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rb-pct { color: var(--muted); font-size: 12px; margin-left: 4px; }
+.rb-track { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
+.rb-fill { display: block; height: 100%; border-radius: 4px; background: var(--meter); }
+
+/* ---------- now / next on today's plan ----------
+   The highlighter: the row running now gets an amber wash under ink plus a solid amber edge,
+   so it still reads in sunlight or greyscale; the row starting next gets the edge alone. Drawn
+   on a pseudo-element so the row's own spacing (and its column alignment) doesn't move. */
+.plan-row .item.live { isolation: isolate; }
+.plan-row .item.live.now::before {
+  content: ""; position: absolute; inset: 0 -6px; z-index: -1; border-radius: 10px;
+  background: var(--accent-tint);
+}
+.plan-row .item.live::after {
+  content: ""; position: absolute; left: -6px; top: 5px; bottom: 5px; width: 3px;
+  border-radius: 3px; background: var(--accent);
+}
+.live-pill {
+  display: inline-block; margin-right: 7px; padding: 1px 7px; border-radius: 999px;
+  font-size: 10px; font-weight: 750; letter-spacing: 0.06em; text-transform: uppercase;
+  background: var(--accent); color: var(--on-accent); vertical-align: 1px;
+}
+.plan-row .item.live.next .live-pill { background: var(--selected); color: var(--on-selected); }
+/* Looks unavailable but still answers a tap with the reason. */
+.chip-toggle.unavailable { opacity: 0.55; }
+
+/* ---------- kitchen sink (/?kitchen) ---------- */
+.ks-scroll { height: 100%; overflow-y: auto; }
+.ks { max-width: 980px; margin: 0 auto; padding-bottom: 60px; }
+.ks-head h1 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.ks-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+.ks-stack { display: grid; gap: 8px; }
+.ks-swatches { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.ks-swatch { display: flex; gap: 10px; align-items: center; margin: 0; font-size: 12px; }
+.ks-chip { width: 36px; height: 36px; flex: 0 0 auto; border-radius: 10px; border: 1px solid var(--border-strong); }
+.ks-day { max-width: 560px; }

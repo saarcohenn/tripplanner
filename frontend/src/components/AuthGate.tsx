@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Compass } from "lucide-react";
 import { api } from "../api";
 import type { User } from "../types";
 
@@ -43,7 +44,11 @@ export default function AuthGate({ onLogin }: { onLogin: (user: User) => void })
 
   return (
     <div className="pad auth-screen">
-      <h1>TripPlanner</h1>
+      <div className="auth-brand">
+        <Compass size={26} className="brand-mark" aria-hidden="true" />
+        <h1>TripPlanner</h1>
+        <p className="auth-tagline">The places you chose, day by day — with now marked.</p>
+      </div>
       <h2>{mode === "login" ? "Log in" : "Sign up"}</h2>
       {/*
         A real <form> with a submit button and named, autocomplete-tagged fields. iOS Safari

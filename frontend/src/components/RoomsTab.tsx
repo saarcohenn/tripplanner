@@ -205,11 +205,11 @@ export default function RoomsTab({ currentUser }: { currentUser: User }) {
 
   return (
     <div className="pad narrow">
-      <h2>Rooms</h2>
+      <h2>Sharing</h2>
       <p className="hint">
-        A room holds one or more trips shared with the people you invite. Create/import a trip as usual, then
-        use "+ Add to room" below to move it into a shared room — every member sees every trip inside it,
-        editors can change things, viewers can only look.
+        Plan together: a shared room holds one or more trips and the people you invite to them. Create or
+        import a trip as usual, then use "+ Add to room" below to move it in — every member sees every trip
+        inside, editors can change things, viewers can only look.
       </p>
       <div className="row">
         <input placeholder="New room name…" value={newName} onChange={(e) => setNewName(e.target.value)}

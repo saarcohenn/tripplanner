@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ArrowLeft, Bell, Compass, Hourglass, LogOut, Menu, Moon, Plus, Sun, TriangleAlert, X,
+  ArrowLeft, Bell, CalendarDays, Compass, Ellipsis, Hourglass, House, LogOut, MapPin, Moon, Plus, Sun,
+  Trash2, TriangleAlert, Wallet, X,
 } from "lucide-react";
 import { api } from "./api";
 import type { AppConfig, Notification, PlanJob, Trip, TripDetail, User } from "./types";
@@ -16,12 +17,23 @@ import ProfileTab from "./components/ProfileTab";
 import RoomsTab from "./components/RoomsTab";
 import SetupAdminForm from "./components/SetupAdminForm";
 import AuthGate from "./components/AuthGate";
-import Backdrop from "./components/Backdrop";
+import ErrorBoundary from "./components/ErrorBoundary";
 
-const TABS = ["Overview", "Places", "Plan", "Todos", "Bookings", "Expenses", "Import", "Rooms", "Profile", "Settings"] as const;
+const TABS = ["Overview", "Places", "Plan", "Todos", "Bookings", "Expenses", "Import", "Sharing", "Profile", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 /** Pages scoped to the selected trip vs. app-wide pages (drawer groups them separately). */
 const TRIP_TABS: Tab[] = ["Overview", "Places", "Plan", "Todos", "Bookings", "Expenses"];
+/**
+ * The phone's bottom bar: the four pages you reach for while actually travelling, under the thumb.
+ * Everything else (todos, bookings, other trips, the app pages) is one tap away in More, which
+ * opens the drawer. This replaced a top-left hamburger — the one corner a thumb can't reach.
+ */
+const THUMB_TABS: { tab: Tab; Icon: typeof House }[] = [
+  { tab: "Overview", Icon: House },
+  { tab: "Plan", Icon: CalendarDays },
+  { tab: "Places", Icon: MapPin },
+  { tab: "Expenses", Icon: Wallet },
+];
 
 export default function App() {
   const [authState, setAuthState] = useState<"checking" | "needsSetup" | "loggedOut" | "ready">("checking");
@@ -50,8 +62,8 @@ export default function App() {
   // App-wide (not trip-scoped) pages, drawer-grouped separately from TRIP_TABS. Settings is
   // admin-only global config; everyone else manages their own LLM key/budget/prompt in Profile.
   const APP_TABS: Tab[] = currentUser?.role === "admin"
-    ? ["Import", "Rooms", "Profile", "Settings"]
-    : ["Import", "Rooms", "Profile"];
+    ? ["Import", "Sharing", "Profile", "Settings"]
+    : ["Import", "Sharing", "Profile"];
 
   const [trips, setTrips] = useState<Trip[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -80,7 +92,7 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     document.querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", theme === "dark" ? "#0a0f1e" : "#f7f1e8");
+      ?.setAttribute("content", theme === "dark" ? "#0d1220" : "#f6f4ef");
   }, [theme]);
   // Follow the OS while the user hasn't made an explicit choice.
   useEffect(() => {
@@ -256,11 +268,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Backdrop />
       <aside className="sidebar">
-        <button className="hamburger" aria-label="Open menu" onClick={() => setMenuOpen(true)}>
-          <Menu size={18} />
-        </button>
         {/* Mobile top bar shows where you are (trip › page); the brand lives in the drawer */}
         <div className="crumb" dir="auto">
           {detail && !APP_TABS.includes(tab)
@@ -316,7 +324,7 @@ export default function App() {
                 )}
               </button>
               <button className="trip-del" title="Delete trip" aria-label={`Delete ${t.name}`}
-                onClick={() => deleteTrip(t.id)}><X size={14} /></button>
+                onClick={() => deleteTrip(t.id)}><Trash2 size={14} /></button>
             </li>
           ))}
         </ul>
@@ -373,7 +381,7 @@ export default function App() {
                   )}
                 </button>
                 <button className="trip-del" title="Delete trip" aria-label={`Delete ${t.name}`}
-                  onClick={() => deleteTrip(t.id)}><X size={14} /></button>
+                  onClick={() => deleteTrip(t.id)}><Trash2 size={14} /></button>
               </div>
             ))}
             <button className="drawer-item" onClick={() => { setMenuOpen(false); void createTrip(); }}>
@@ -427,12 +435,14 @@ export default function App() {
           </div>
         )}
 
+        {/* Keyed by page and trip, so moving away from a page that crashed clears the error. */}
+        <ErrorBoundary key={`${tab}:${selectedId ?? ""}`} onReset={() => setTab("Overview")}>
         {tab === "Import" ? (
           <ImportTab
             trips={trips} selectedId={selectedId} llmReady={llmReady} refresh={refresh}
             onImported={async (tripId) => { await loadTrips(); setSelectedId(tripId); setTab("Overview"); }}
           />
-        ) : tab === "Rooms" ? (
+        ) : tab === "Sharing" ? (
           <RoomsTab currentUser={currentUser!} />
         ) : tab === "Profile" ? (
           <ProfileTab currentUser={currentUser!} onUserUpdate={setCurrentUser} logout={logout} />
@@ -442,7 +452,7 @@ export default function App() {
           <p className="hint pad">Select or create a trip.</p>
         ) : tab === "Overview" ? (
           // key: remount per trip so form state seeded from the trip doesn't survive a trip switch
-          <OverviewTab key={detail.trip.id} detail={detail} refresh={refresh} />
+          <OverviewTab key={detail.trip.id} detail={detail} refresh={refresh} onOpenPlan={() => setTab("Plan")} />
         ) : tab === "Places" ? (
           <PlacesTab detail={detail} refresh={refresh} gmapsKey={appConfig?.google_maps_api_key || null}
             llmReady={llmReady} generatePlan={generatePlan} theme={theme} />
@@ -457,7 +467,21 @@ export default function App() {
         ) : (
           <BookingsTab key={detail.trip.id} detail={detail} refresh={refresh} homeCurrency={currentUser?.home_currency || null} />
         )}
+        </ErrorBoundary>
       </main>
+
+      <nav className="bottom-tabs" aria-label="Pages">
+        {THUMB_TABS.map(({ tab: t, Icon }) => (
+          <button key={t} className={t === tab ? "active" : ""} aria-current={t === tab ? "page" : undefined}
+            onClick={() => setTab(t)}>
+            <Icon size={20} /><span>{t}</span>
+          </button>
+        ))}
+        <button className={menuOpen || !THUMB_TABS.some((x) => x.tab === tab) ? "active" : ""}
+          aria-label="More: other pages and trips" onClick={() => setMenuOpen(true)}>
+          <Ellipsis size={20} /><span>More</span>
+        </button>
+      </nav>
     </div>
   );
 }

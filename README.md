@@ -54,7 +54,7 @@ volume; the `.env` file stays on your machine and is never baked into the image.
 | **Money** | Log expenses in any currency (trip-local ones suggested first), booking costs included automatically, everything converted to **your home currency** and tracked against the budget — with the list grouped into one card per day. |
 | **Import** | Paste a planning conversation (Claude / ChatGPT / any language, Hebrew included) and the LLM extracts destinations, dates, places, budget and todos. Paste a Google Maps list link and the places come in with your own notes attached. Nothing is invented. |
 | **BYO LLM** | Anthropic, OpenAI, Google Gemini or OpenRouter. Keys are per-user, stored only in the app's SQLite DB on your server, and used server-side. Profile tracks token spend against a monthly budget you set. |
-| **Multi-user & rooms** | The first account created becomes the admin; anyone else can sign up but needs admin approval. Each user brings their own LLM key/budget/prompt. **Rooms** hold one or more trips shared with the people you invite — invite someone to a room and they get access to everything in it. |
+| **Multi-user & sharing** | The first account created becomes the admin; anyone else can sign up but needs admin approval. Each user brings their own LLM key/budget/prompt. On the **Sharing** page, a shared room holds one or more trips and the people you invite — invite someone to a room and they get access to everything in it. |
 
 ### The day
 
@@ -64,11 +64,18 @@ skip, which entrance. The alarm line is the one the advisor argues for; the tran
 states the assumption the timings rest on, because an estimate you can't see the
 assumption behind is worthless.
 
+On the day itself, the row that's running now gets the highlighter — an amber wash and a
+**Now** pill — and the next one gets a **Next** marker, by your phone's clock (which follows
+the local time zone when you travel). On a phone the map starts folded away so the first stop
+is on screen, and the choice is remembered.
+
 ### Trip at a glance
 
 ![Trip overview with the boarding pass and legs](docs/screenshots/overview-desktop.png)
 
-Legs are drag-to-reorder, and the boarding pass counts down to the first flight.
+While a trip is under way, Overview leads with **Today**: day N of M, where you are, what's on
+now and next, the alarm (tomorrow's, in the evening) and what you've spent today, with one tap
+into the day. Legs are drag-to-reorder, and the boarding pass counts down to the next flight.
 
 ### Places with photos, map, bookings
 
@@ -99,9 +106,13 @@ number, its date, what it came to, and a bar of where the money went:
 
 ### Mobile-first PWA
 
-Installable on iOS/Android (Add to Home Screen). Drawer navigation with a
-`trip › page` breadcrumb top bar, and tabs that size themselves against the column they
-actually have rather than the window — the day and the expense cards hold down to 320px.
+Installable on iOS/Android (Add to Home Screen). A bottom tab bar keeps Overview, Plan,
+Places and Expenses under your thumb (everything else is under **More**), with a
+`trip › page` breadcrumb top bar, and the day and the expense cards hold down to 320px.
+
+If an installed copy ever seems stuck on an old version after an update, open
+`https://<your-host>/?reset`: it drops the offline cache and reloads straight from the
+server — no need to delete and re-add the home-screen icon.
 
 <p>
   <img src="docs/screenshots/mobile-plan.png" width="290" alt="The day on a phone">
@@ -115,6 +126,29 @@ actually have rather than the window — the day and the expense cards hold down
 3. **Guard** — adding a place to a planned trip asks for confirmation first; any change
    marks the plan outdated, and with *Auto-replan* on it regenerates itself seconds later.
 
+### Use it from your AI agent
+
+The planning rules behind TripPlanner also ship as an [Agent Skill](https://agentskills.io)
+in [`skills/tripplanner`](skills/tripplanner/SKILL.md), so Claude Code, Codex, Cursor,
+Gemini CLI, GitHub Copilot and other agents that read skills can plan a trip the same way:
+only the places you chose, real travel times, alarms that beat the queues, and a review that
+only ever takes things away.
+
+```bash
+# into every project, for one agent (drop -g to install into the current project only)
+npx skills add saarcohenn/tripplanner --skill tripplanner -g -a claude-code
+# or pick agents interactively
+npx skills add saarcohenn/tripplanner --skill tripplanner
+```
+
+No installer? Copy the `skills/tripplanner` folder into your agent's skills folder:
+`~/.claude/skills/` (Claude Code), `~/.codex/skills/` (Codex), `~/.cursor/skills/` (Cursor),
+`~/.gemini/skills/` (Gemini CLI), `~/.copilot/skills/` (GitHub Copilot).
+
+When the plan is settled, ask the agent for the **TripPlanner export**. Paste the block into
+**Import → Start a new trip** and the whole trip lands in the app (cities, places, bookings,
+to-dos and the day-by-day plan) without an LLM key.
+
 ## First-time setup
 
 1. **First visit ever**: you'll be asked to create the admin account (email + password).
@@ -126,7 +160,7 @@ actually have rather than the window — the day and the expense cards hold down
    tiles + photos — this is shared across every user on the server.
 4. Create a trip (or **Import** one from a planning conversation), add legs in
    **Overview**, add places from the **Places** tab, then **Plan → Generate**.
-5. Sharing a trip with someone else? Open **Rooms**, create a room (or use your default
+5. Sharing a trip with someone else? Open **Sharing** (under More on a phone), create a room (or use your default
    personal one), invite them by email, and create/move trips into it — every member of
    a room can see and edit every trip inside it, using their own LLM key.
 
@@ -169,6 +203,33 @@ failing. `docker compose pull tripplanner && docker compose up -d tripplanner` o
 server does the same thing by hand, and
 [Watchtower](https://containrrr.dev/watchtower/) or ssh/cron works just as well.
 
+### Before each deploy: keep an undo
+
+Re-pulling an older image brings back the old *code*, not your data — and after a schema
+change an old image may not even start against the new database. So before each deploy
+(and before any trip you're relying on the app for), keep both halves of an undo:
+
+```bash
+# on the server
+docker tag ghcr.io/saarcohenn/tripplanner:latest tripplanner:known-good   # the code that works today
+docker compose stop tripplanner                                          # SQLite runs in WAL mode: copy it stopped
+docker cp tripplanner:/app/data ./tripplanner-backup-$(date +%F)          # the database (holds API keys: keep it private)
+docker compose start tripplanner
+```
+
+Prove the backup restores, once, in a throwaway container on a spare port:
+
+```bash
+cp -a ./tripplanner-backup-$(date +%F) ./restore-test
+docker run -d --name tripplanner-restore-test -p 8099:8080 -v "$PWD/restore-test:/app/data" tripplanner:known-good
+# open http://<server>:8099, log in, open a trip — then:
+docker rm -f tripplanner-restore-test && rm -rf ./restore-test
+```
+
+To roll back: point the compose service at `image: tripplanner:known-good` (or stop it,
+copy the backup back into the volume with `docker cp`, and start it). If an installed phone
+copy keeps showing the broken version, `/?reset` clears it.
+
 ## Local development
 
 ```bash
@@ -178,6 +239,11 @@ cd backend && npm install && npm run dev
 # terminal 2 — Vite dev server on :5173 (proxies /api)
 cd frontend && npm install && npm run dev
 ```
+
+The look has written rules: [`.claude/skills/design-system/SKILL.md`](.claude/skills/design-system/SKILL.md)
+says what each colour means and what the contrast floor is, the values live in the token block at
+the top of `frontend/src/styles.css`, and <http://localhost:5173/?kitchen> shows every shared
+component in every state (no login needed) — check it in both themes after a visual change.
 
 ## Architecture
 

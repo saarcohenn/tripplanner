@@ -185,7 +185,12 @@ function barcodeBars(seed: string): number[] {
 
 export default function BoardingPass({ trip, legs, places }: { trip: Trip; legs: Leg[]; places: Place[] }) {
   const hops = useMemo(() => buildHops(trip, legs, places), [trip, legs, places]);
-  const [active, setActive] = useState(0);
+  // Open on the pass that's next (or today's), not the first one: mid-trip the first is a flight
+  // that landed days ago, and leading with "8 days ago" answers a question nobody asked.
+  const [active, setActive] = useState(() => {
+    const next = hops.findIndex((h) => h.date != null && daysUntil(h.date) >= 0);
+    return next >= 0 ? next : Math.max(0, hops.length - 1);
+  });
   const [spread, setSpread] = useState(false);
   const [paused, setPaused] = useState(false);
   const deckRef = useRef<HTMLDivElement>(null);
@@ -303,7 +308,7 @@ export default function BoardingPass({ trip, legs, places }: { trip: Trip; legs:
             onClick={() => setActive((i) => (i + 1) % count)}><ChevronRight size={15} /></button>
           <button className={`bp-spread${spread ? " on" : ""}`} onClick={() => setSpread((s) => !s)}>
             {spread ? <Layers size={14} /> : <Rows3 size={14} />}
-            {spread ? "Stack" : "Spread"}
+            {spread ? "Stack" : "Show all"}
           </button>
         </div>
       )}

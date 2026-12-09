@@ -85,7 +85,7 @@ export default function DayAdvisor({ tripId, day, llmReady }: {
           </p>
           <button className="primary btn-icon" onClick={() => run(false)} disabled={!llmReady || busy}
             title={llmReady ? "" : "Add an LLM key in Profile first"}>
-            <Sparkles size={14} className="ai-mark" /> Read this day
+            <Sparkles size={14} className="ai-mark" /> Review this day
           </button>
         </>
       )}

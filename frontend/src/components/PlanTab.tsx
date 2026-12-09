@@ -7,9 +7,10 @@ import {
   TriangleAlert, UtensilsCrossed, Wallet, Wand2,
 } from "lucide-react";
 import { api } from "../api";
+import { parseSqliteUtc, relativeTime, useMinuteClock } from "../clock";
 import {
   blankDay, ensureDayIds, fmtDayLabel, fmtDayShort, fromMin, hopBetween, hopShortfall, isoDate,
-  itemForPlace, legForDate, moveDayToDate, retimeDay, scaffoldPlan, toMin, TRANSPORT_FALLBACK,
+  itemForPlace, legForDate, moveDayToDate, nowOrNext, retimeDay, scaffoldPlan, toMin, TRANSPORT_FALLBACK,
   transportLabel, tripDates, unscheduledPlaceIds, weekday,
 } from "../plan";
 import type {
@@ -162,7 +163,19 @@ export default function PlanTab({
   const dayNotes = (advisor?.day_notes || []).filter((n) => n.date === activeDate);
 
   const [editing, setEditing] = useState(false);
-  const [showMap, setShowMap] = useState(true);
+  // Closed by default on a phone, where the map pushed the first stop of the day three-quarters
+  // of the way down the screen; remembered either way once you've chosen.
+  const [showMap, setShowMapState] = useState(() => {
+    const saved = localStorage.getItem("planMap");
+    return saved ? saved === "open" : !window.matchMedia("(max-width: 1110px)").matches;
+  });
+  const setShowMap = (update: (open: boolean) => boolean) => setShowMapState((cur) => {
+    const next = update(cur);
+    try { localStorage.setItem("planMap", next ? "open" : "closed"); } catch { /* private mode */ }
+    return next;
+  });
+  const [needKey, setNeedKey] = useState(false);
+  const clock = useMinuteClock();
   const [surveyOpen, setSurveyOpen] = useState(false);
   const [rail, setRail] = useState<"advisor" | "place">("advisor");
   // Remembered, because whether you want the rail open is a working preference, not a per-visit
@@ -602,7 +615,11 @@ export default function PlanTab({
 
   const planned = new Set(days.map((d) => d.date));
   const missingDays = tripDates(trip, legs).filter((d) => !planned.has(d)).length;
-  const stamp = plan?.mode === "manual" && plan?.edited_at ? `edited ${plan.edited_at} UTC` : `generated ${plan?.generated_at} UTC`;
+  const stampAt = parseSqliteUtc(plan?.mode === "manual" && plan?.edited_at ? plan.edited_at : plan?.generated_at);
+  const stamp = stampAt ? `${plan?.mode === "manual" && plan?.edited_at ? "edited" : "generated"} ${relativeTime(stampAt, clock)}` : "";
+  // On today's page, the row running now (or starting next) gets the highlighter.
+  const live = day && day.date === isoDate(clock) && !editing
+    ? nowOrNext(day, clock.getHours() * 60 + clock.getMinutes()) : null;
 
   return (
     <div className={`plan-layout${railOpen ? "" : " rail-collapsed"}${ghost ? " dragging-now" : ""}`}>
@@ -642,7 +659,7 @@ export default function PlanTab({
       <div className="plan-days">
         <div className="row spread plan-head">
           <h2>
-            Daily plan <span className="hint">{stamp}</span>
+            Daily plan {stampAt && <span className="hint" title={stampAt.toLocaleString()}>{stamp}</span>}
             {saveState === "saving" && <span className="hint"> · saving…</span>}
             {saveState === "saved" && <span className="hint"> · saved</span>}
           </h2>
@@ -654,12 +671,20 @@ export default function PlanTab({
             <button className={`chip-toggle${showMap ? " active" : ""}`} aria-pressed={showMap}
               onClick={() => setShowMap((v) => !v)}><MapIcon size={13} /> Map</button>
             <button className="chip-toggle" onClick={() => setSurveyOpen(true)}><Route size={13} /> Transport</button>
-            <button className="chip-toggle" onClick={generatePlan} disabled={!llmReady || busy}
-              title={llmReady ? "Replace this plan with a generated one" : "Add an LLM key in Profile first"}>
+            {/* Without a key it explains itself on tap: a greyed-out button with the reason in a
+                hover tooltip says nothing at all on a phone. */}
+            <button className={`chip-toggle${llmReady ? "" : " unavailable"}`} disabled={busy}
+              onClick={llmReady ? generatePlan : () => setNeedKey((v) => !v)}
+              title={llmReady ? "Replace this plan with a generated one" : "Needs an LLM key — add one in Profile"}>
               <Sparkles size={13} className="ai-mark" /> Regenerate
             </button>
           </div>
         </div>
+        {needKey && !llmReady && (
+          <div className="alert small icon-line" role="status">
+            <Info size={13} /> Regenerating needs an LLM key. Add one in Profile → LLM connection, or keep editing this plan by hand.
+          </div>
+        )}
 
         {saveState === "error" && (
           <div className="alert icon-line"><TriangleAlert size={13} /> Couldn't save: {saveError}</div>
@@ -682,10 +707,14 @@ export default function PlanTab({
                   className={`day-chip${d.id === activeId ? " active" : ""}${over === `day-${d.id}` ? " drag-over" : ""}`}
                   onClick={() => setActiveId(d.id)}
                 >
-                  <span className="day-chip-dow">{weekday(d.date)}</span>
+                  <span className="day-chip-top">
+                    <span className="day-chip-dow">{weekday(d.date)}</span>
+                    <span className="day-chip-count">
+                      {d.items?.length || 0} {(d.items?.length || 0) === 1 ? "stop" : "stops"}
+                    </span>
+                  </span>
                   <span className="day-chip-date">{fmtDayShort(d.date)}</span>
                   <span className="day-chip-city" dir="auto">{d.city || "—"}</span>
-                  <span className="day-chip-count">{d.items?.length || 0}</span>
                 </button>
               ))}
             </div>
@@ -784,8 +813,10 @@ export default function PlanTab({
                         (selected === i ? " selected" : "") +
                         (dragging === `item-${i}` ? " dragging" : "") +
                         (over === `index-${i}` ? " drag-over" : "") +
-                        (landed === i ? " just-landed" : "")
+                        (landed === i ? " just-landed" : "") +
+                        (live?.index === i ? ` live ${live.state}` : "")
                       }
+                      aria-current={live?.index === i && live.state === "now" ? "time" : undefined}
                     >
                       {editing && (
                         <button
@@ -819,6 +850,7 @@ export default function PlanTab({
                           <span className="time">{it.time}</span>
                           <span className="icon"><KindIcon size={13} /></span>
                           <span dir="auto" className="grow">
+                            {live?.index === i && <span className="live-pill">{live.state === "now" ? "Now" : "Next"}</span>}
                             {it.title}
                             {place?.status === "dropped" && <em className="hint"> (dropped from the trip)</em>}
                             {it.details && <div className="item-details" dir="auto">{it.details}</div>}

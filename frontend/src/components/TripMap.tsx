@@ -19,13 +19,23 @@ import ConfirmPlanDialog, { PlanGateChoice } from "./ConfirmPlanDialog";
 type Pending = { lat: number; lng: number; name: string; google_place_id?: string; photo_ref?: string };
 type SearchResult = { name: string; address: string; lat: number | null; lng: number | null; google_place_id?: string; photo_ref?: string };
 
+/**
+ * Pin colours: the chart hues from styles.css (--series-*), minus yellow and red — in this app
+ * those mean "now" and "warning", and a map pin mustn't borrow them. Food keeps the orange it
+ * wears on the Expenses chart. Eight categories is more than any palette keeps apart for every
+ * colourblind reader, so the legend and each pin's label carry the name; colour only helps.
+ * (Map libraries take literal colours, not CSS variables, hence the copies.)
+ */
 export const CATEGORY_COLORS: Record<string, string> = {
-  sight: "#e88005", attractions: "#7b4fc9", landmarks: "#b4652e", food: "#e8412f",
-  nature: "#a2b025", shopping: "#0f8a8a", nightlife: "#c93b6e", other: "#a5917c",
+  sight: "#2a78d6", attractions: "#4a3aa7", landmarks: "#4a5468", food: "#eb6834",
+  nature: "#008300", shopping: "#1baf7a", nightlife: "#e87ba4", other: "#a0a5b0",
 };
 
 const CIRCLE_PATH = "M 0,-8 a 8,8 0 1,0 0.001,0 z";
-const ROUTE_COLOR = "#6b5b95";
+/** The day's route in ink (--route), light on the dark map. Stop pins stay ink in both themes:
+ *  their white ring and number read on either map. */
+export const ROUTE_COLOR = { light: "#172033", dark: "#e8ecf5" } as const;
+export const STOP_COLOR = "#172033";
 
 type MapTypeId = "roadmap" | "satellite" | "terrain";
 const MAP_TYPES: { id: MapTypeId; label: string }[] = [
@@ -475,7 +485,7 @@ export default function TripMap({
               {showRoute && routePath.length > 1 && (
                 <Polyline
                   path={routePath}
-                  strokeColor={ROUTE_COLOR}
+                  strokeColor={ROUTE_COLOR[theme]}
                   strokeOpacity={0}
                   icons={[{
                     icon: { path: "M 0,-1 0,1", strokeOpacity: 0.9, strokeWeight: 3, scale: 3 },
@@ -498,7 +508,7 @@ export default function TripMap({
                   // the `google` global. The default origin centres the digit anyway.
                   icon={{
                     path: CIRCLE_PATH,
-                    fillColor: ROUTE_COLOR,
+                    fillColor: STOP_COLOR,
                     fillOpacity: 1,
                     strokeColor: "#ffffff",
                     strokeWeight: 2,
@@ -558,7 +568,7 @@ export default function TripMap({
             {showRoute && routePath.length > 1 && (
               <LPolyline
                 positions={routePath.map((p) => [p.lat, p.lng] as [number, number])}
-                pathOptions={{ color: ROUTE_COLOR, weight: 3, dashArray: "8 8", opacity: 0.85 }}
+                pathOptions={{ color: ROUTE_COLOR[theme], weight: 3, dashArray: "8 8", opacity: 0.85 }}
               />
             )}
             {showRoute && route.map((l, i) => (
@@ -566,7 +576,7 @@ export default function TripMap({
                 key={`leg-${l.id}`}
                 center={[l.lat as number, l.lng as number]}
                 radius={11}
-                pathOptions={{ color: "#ffffff", weight: 2, fillColor: ROUTE_COLOR, fillOpacity: 1 }}
+                pathOptions={{ color: "#ffffff", weight: 2, fillColor: STOP_COLOR, fillOpacity: 1 }}
               >
                 <Tooltip permanent direction="center" className="leg-pin-label">{i + 1}</Tooltip>
               </CircleMarker>
