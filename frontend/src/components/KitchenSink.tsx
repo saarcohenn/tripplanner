@@ -5,6 +5,8 @@ import {
 } from "lucide-react";
 import BoardingPass from "./BoardingPass";
 import DonutChart from "./DonutChart";
+import { PageNotice } from "./ErrorBoundary";
+import PageLoading from "./PageLoading";
 import RankedBars from "./RankedBars";
 import TodayCard from "./TodayCard";
 import { isoDate } from "../plan";
@@ -168,6 +170,17 @@ export default function KitchenSink() {
         <div className="banner busy">Generating your plan…</div>
         <div className="alert type-early_wake icon-line"><AlarmClock size={13} /> Early start: wake 05:30.</div>
         <div className="alert type-overload icon-line"><TriangleAlert size={13} /> Too much for one day: 11 hours of activities.</div>
+      </div>
+
+      <h2>Loading and unavailable pages</h2>
+      <p className="hint">
+        A page downloading its code (in the app it stays hidden for its first 250 ms), and the
+        notices for one that couldn't be fetched: offline, then online after an update.
+      </p>
+      <PageLoading page="Plan" />
+      <div className="ks-stack">
+        <PageNotice offline onBack={() => {}} />
+        <PageNotice offline={false} onBack={() => {}} />
       </div>
 
       <h2>Inputs</h2>

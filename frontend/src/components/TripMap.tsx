@@ -15,27 +15,12 @@ import {
 import { api, gmapsLink, parseGmapsUrl } from "../api";
 import type { Leg, Place, TripDetail } from "../types";
 import ConfirmPlanDialog, { PlanGateChoice } from "./ConfirmPlanDialog";
+import { CATEGORY_COLORS, ROUTE_COLOR, STOP_COLOR } from "../mapColors";
 
 type Pending = { lat: number; lng: number; name: string; google_place_id?: string; photo_ref?: string };
 type SearchResult = { name: string; address: string; lat: number | null; lng: number | null; google_place_id?: string; photo_ref?: string };
 
-/**
- * Pin colours: the chart hues from styles.css (--series-*), minus yellow and red — in this app
- * those mean "now" and "warning", and a map pin mustn't borrow them. Food keeps the orange it
- * wears on the Expenses chart. Eight categories is more than any palette keeps apart for every
- * colourblind reader, so the legend and each pin's label carry the name; colour only helps.
- * (Map libraries take literal colours, not CSS variables, hence the copies.)
- */
-export const CATEGORY_COLORS: Record<string, string> = {
-  sight: "#2a78d6", attractions: "#4a3aa7", landmarks: "#4a5468", food: "#eb6834",
-  nature: "#008300", shopping: "#1baf7a", nightlife: "#e87ba4", other: "#a0a5b0",
-};
-
 const CIRCLE_PATH = "M 0,-8 a 8,8 0 1,0 0.001,0 z";
-/** The day's route in ink (--route), light on the dark map. Stop pins stay ink in both themes:
- *  their white ring and number read on either map. */
-export const ROUTE_COLOR = { light: "#172033", dark: "#e8ecf5" } as const;
-export const STOP_COLOR = "#172033";
 
 type MapTypeId = "roadmap" | "satellite" | "terrain";
 const MAP_TYPES: { id: MapTypeId; label: string }[] = [

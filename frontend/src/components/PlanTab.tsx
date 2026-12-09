@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlarmClock, BedDouble, CalendarCheck, Car, CarTaxiFront, ChevronLeft, ChevronRight, CircleDot, Clock,
-  Flame, Footprints, GripVertical, Hotel, Info, Luggage, Map as MapIcon, MapPin, Pencil,
+  Flame, Footprints, GripVertical, Hotel, Info, Luggage, Map as MapIcon, MapPin, MapPinOff, Pencil,
   PanelRightClose, Plane, Plus, Route, Shuffle, Sparkles, Sunrise, TrainFront, Trash2,
   TriangleAlert, UtensilsCrossed, Wallet, Wand2,
 } from "lucide-react";
@@ -20,12 +20,29 @@ import type {
 import { DatePicker } from "./DateRangePicker";
 import DayAdvisor from "./DayAdvisor";
 import DayChat from "./DayChat";
-import DayMap, { DayStop } from "./DayMap";
+import type { DayStop } from "./DayMap";
+import ErrorBoundary from "./ErrorBoundary";
 import PlaceInsightPanel from "./PlaceInsightPanel";
 import TimeField from "./TimeField";
 import TransportSurvey from "./TransportSurvey";
 import TripImportPanel from "./TripImportPanel";
-import { CATEGORY_COLORS } from "./TripMap";
+import { lazyPage, looksOffline } from "../lazyPage";
+import { CATEGORY_COLORS } from "../mapColors";
+
+/** The day map brings the map libraries (about 62 kB gzipped). On a phone it starts closed, so
+ *  its code downloads the first time it's opened, and Plan itself stays small. No reload key: a
+ *  map file that fails must not reload the app from inside Plan, where an edit may be unsaved. */
+const DayMap = lazyPage(() => import("./DayMap"));
+
+/** Whether Plan opens with the day map showing: as last chosen, else wider than a phone layout. */
+function mapStartsOpen(): boolean {
+  let saved: string | null = null;
+  try { saved = localStorage.getItem("planMap"); } catch { /* private mode */ }
+  return saved ? saved === "open" : !window.matchMedia("(max-width: 1110px)").matches;
+}
+// This file runs before the trip has loaded, so a map that will be showing starts downloading
+// now, alongside the trip, instead of after Plan's first render.
+if (mapStartsOpen()) DayMap.preload().catch(() => {});
 
 const KIND_ICON: Record<string, typeof MapPin> = {
   visit: MapPin, meal: UtensilsCrossed, transit: TrainFront, rest: BedDouble,
@@ -165,10 +182,7 @@ export default function PlanTab({
   const [editing, setEditing] = useState(false);
   // Closed by default on a phone, where the map pushed the first stop of the day three-quarters
   // of the way down the screen; remembered either way once you've chosen.
-  const [showMap, setShowMapState] = useState(() => {
-    const saved = localStorage.getItem("planMap");
-    return saved ? saved === "open" : !window.matchMedia("(max-width: 1110px)").matches;
-  });
+  const [showMap, setShowMapState] = useState(mapStartsOpen);
   const setShowMap = (update: (open: boolean) => boolean) => setShowMapState((cur) => {
     const next = update(cur);
     try { localStorage.setItem("planMap", next ? "open" : "closed"); } catch { /* private mode */ }
@@ -668,8 +682,12 @@ export default function PlanTab({
               className={`chip-toggle${editing ? " active" : ""}`} aria-pressed={editing}
               onClick={() => setEditing((v) => !v)}
             ><Pencil size={13} /> {editing ? "Done editing" : "Edit"}</button>
+            {/* Opening starts the map's download: a fresh attempt, if it failed before (offline). */}
             <button className={`chip-toggle${showMap ? " active" : ""}`} aria-pressed={showMap}
-              onClick={() => setShowMap((v) => !v)}><MapIcon size={13} /> Map</button>
+              onClick={() => {
+                if (!showMap && stops.length) DayMap.preload().catch(() => {});
+                setShowMap((v) => !v);
+              }}><MapIcon size={13} /> Map</button>
             <button className="chip-toggle" onClick={() => setSurveyOpen(true)}><Route size={13} /> Transport</button>
             {/* Without a key it explains itself on tap: a greyed-out button with the reason in a
                 hover tooltip says nothing at all on a phone. */}
@@ -781,13 +799,33 @@ export default function PlanTab({
               day.summary && <div className="hint" dir="auto">{day.summary}</div>
             )}
 
-            {showMap && (
-              <DayMap
-                stops={stops} gmapsKey={gmapsKey} theme={theme} fitKey={day.date}
-                selectedKey={selected == null ? null : String(selected)}
-                onSelect={(k) => { setSelected(Number(k)); setRail("place"); }}
-              />
-            )}
+            {showMap && (stops.length === 0 ? (
+              // Nothing to map: say so here, without downloading the map libraries for one sentence
+              // or holding a map-sized box that collapses when they arrive.
+              <div className="day-map empty">
+                <p className="hint icon-line">
+                  <MapPinOff size={14} /> Nothing on today's plan has coordinates yet. Pin places on the Places tab and they'll show up here.
+                </p>
+              </div>
+            ) : (
+              // A map that can't load (offline, say) costs the map, not the day's plan. While its
+              // code downloads, an empty box the map's size holds the rows below in place.
+              <ErrorBoundary fallback={() => (
+                <div className="day-map empty">
+                  <p className="hint icon-line">
+                    <MapPinOff size={14} /> {looksOffline() ? "The map needs a connection." : "The map didn't load. Reload the app to try again."}
+                  </p>
+                </div>
+              )}>
+                <Suspense fallback={<div className="day-map" aria-busy="true" />}>
+                  <DayMap
+                    stops={stops} gmapsKey={gmapsKey} theme={theme} fitKey={day.date}
+                    selectedKey={selected == null ? null : String(selected)}
+                    onSelect={(k) => { setSelected(Number(k)); setRail("place"); }}
+                  />
+                </Suspense>
+              </ErrorBoundary>
+            ))}
 
             <ul className="items plan-items">
               {(day.items || []).map((it, i) => {

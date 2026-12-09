@@ -7,7 +7,8 @@ import { api, gmapsLink } from "../api";
 import type { Place, TripDetail } from "../types";
 import ConfirmPlanDialog, { PlanGateChoice } from "./ConfirmPlanDialog";
 import FilterIcon from "./FilterIcon";
-import TripMap, { CATEGORY_COLORS } from "./TripMap";
+import TripMap from "./TripMap";
+import { CATEGORY_COLORS } from "../mapColors";
 
 const CATEGORIES = ["sight", "attractions", "landmarks", "food", "nature", "shopping", "nightlife", "other"];
 

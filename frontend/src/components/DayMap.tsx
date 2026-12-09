@@ -1,8 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { MapContainer, TileLayer, CircleMarker, Polyline as LPolyline, Tooltip, useMap as useLeafletMap } from "react-leaflet";
 import { APIProvider, Map as GMap, Marker, Polyline, ColorScheme, useMap } from "@vis.gl/react-google-maps";
-import { MapPinOff } from "lucide-react";
-import { ROUTE_COLOR } from "./TripMap";
+import { ROUTE_COLOR } from "../mapColors";
 
 /** One located stop in the day, already numbered in visiting order. */
 export type DayStop = { key: string; lat: number; lng: number; label: string; title: string; color: string };
@@ -41,7 +40,8 @@ function LeafletFit({ stops, fitKey }: { stops: DayStop[]; fitKey: string }) {
 /**
  * The day's own route: just the stops that have coordinates, in the order they're scheduled.
  * Read-only on purpose — adding and moving places happens on the Places tab's full map, this one
- * is for seeing whether today's order makes geographic sense.
+ * is for seeing whether today's order makes geographic sense. Needs at least one stop: for a day
+ * with none, PlanTab shows its own note rather than download this file and the map libraries.
  */
 export default function DayMap({ stops, gmapsKey, theme, selectedKey, onSelect, fitKey }: {
   stops: DayStop[];
@@ -52,17 +52,6 @@ export default function DayMap({ stops, gmapsKey, theme, selectedKey, onSelect, 
   fitKey: string;
 }) {
   const path = useMemo(() => stops.map((s) => ({ lat: s.lat, lng: s.lng })), [stops]);
-
-  if (stops.length === 0) {
-    return (
-      <div className="day-map empty">
-        <p className="hint icon-line">
-          <MapPinOff size={14} /> Nothing on today's plan has coordinates yet. Pin places on the Places tab and they'll show up here.
-        </p>
-      </div>
-    );
-  }
-
   const center = { lat: stops[0].lat, lng: stops[0].lng };
 
   return (

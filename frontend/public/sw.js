@@ -2,7 +2,9 @@
 // The version is the rollback lever: bump it whenever caching changes or a release must not be
 // served from an old cache — activation deletes every cache with any other name. And if an
 // installed copy ever gets stuck, opening /?reset unregisters this worker (see main.tsx).
-const CACHE = "tripplanner-v2";
+// v3: the server used to answer a missing /assets file with the app's HTML, which v2 stored under
+// that .js name; the new name drops any such entry from installed phones.
+const CACHE = "tripplanner-v3";
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -47,7 +49,10 @@ self.addEventListener("fetch", (event) => {
       (hit) =>
         hit ||
         fetch(event.request).then((res) => {
-          if (res.ok) {
+          // An HTML answer for a script or image is some server's fallback page, not the file.
+          // Stored, it would keep breaking that URL until the cache name changes.
+          const html = (res.headers.get("content-type") || "").startsWith("text/html");
+          if (res.ok && !html) {
             const copy = res.clone();
             caches.open(CACHE).then((c) => c.put(event.request, copy));
           }

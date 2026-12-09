@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft, Bell, CalendarDays, Compass, Ellipsis, Hourglass, House, LogOut, MapPin, Moon, Plus, Sun,
   Trash2, TriangleAlert, Wallet, X,
@@ -6,15 +6,11 @@ import {
 import { api } from "./api";
 import type { AppConfig, Notification, PlanJob, Trip, TripDetail, User } from "./types";
 import OverviewTab from "./components/OverviewTab";
-import PlacesTab from "./components/PlacesTab";
-import PlanTab from "./components/PlanTab";
-import TodosTab from "./components/TodosTab";
-import BookingsTab from "./components/BookingsTab";
-import ExpensesTab from "./components/ExpensesTab";
-import ImportTab from "./components/ImportTab";
-import SettingsTab from "./components/SettingsTab";
-import ProfileTab from "./components/ProfileTab";
-import RoomsTab from "./components/RoomsTab";
+import {
+  BookingsTab, ExpensesTab, ImportTab, PlacesTab, PlanTab, ProfileTab, RoomsTab, SettingsTab, TodosTab,
+  preloadPage, warmPages,
+} from "./pages";
+import PageLoading from "./components/PageLoading";
 import SetupAdminForm from "./components/SetupAdminForm";
 import AuthGate from "./components/AuthGate";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -34,6 +30,19 @@ const THUMB_TABS: { tab: Tab; Icon: typeof House }[] = [
   { tab: "Places", Icon: MapPin },
   { tab: "Expenses", Icon: Wallet },
 ];
+
+// A deep link or a reload on another page (/#Plan): fetch that page's code now, in parallel
+// with the sign-in check, rather than after it. Not decoded: tab names are plain words, and a
+// malformed hash would make decodeURIComponent throw here, before any error boundary exists.
+const startTab = window.location.hash.slice(1);
+preloadPage(startTab === "Map" ? "Places" : startTab);
+
+// The trip on screen survives a reload: a page whose code a deploy renamed reloads the app once
+// (lazyPage.tsx), and so does the notice's Reload button. The hash keeps only the page.
+const TRIP_KEY = "tripId";
+function savedTripId(): number | null {
+  try { return Number(sessionStorage.getItem(TRIP_KEY)) || null; } catch { return null; }
+}
 
 export default function App() {
   const [authState, setAuthState] = useState<"checking" | "needsSetup" | "loggedOut" | "ready">("checking");
@@ -67,6 +76,10 @@ export default function App() {
 
   const [trips, setTrips] = useState<Trip[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  useEffect(() => {
+    if (selectedId == null) return;
+    try { sessionStorage.setItem(TRIP_KEY, String(selectedId)); } catch { /* storage blocked */ }
+  }, [selectedId]);
   const [detail, setDetail] = useState<TripDetail | null>(null);
   // Tab is deep-linkable via the URL hash (e.g. /#Plan) and kept in sync for reload/PWA re-entry
   const [tab, setTab] = useState<Tab>(() => {
@@ -121,7 +134,9 @@ export default function App() {
   const loadTrips = useCallback(async () => {
     const t = await api.get<Trip[]>("/trips");
     setTrips(t);
-    setSelectedId((cur) => cur ?? t[0]?.id ?? null);
+    // Back on the trip from before a reload if it's still listed, else the newest.
+    const saved = savedTripId();
+    setSelectedId((cur) => cur ?? (t.some((x) => x.id === saved) ? saved : (t[0]?.id ?? null)));
   }, []);
 
   const loadDetail = useCallback(async () => {
@@ -139,6 +154,8 @@ export default function App() {
     setUnreadCount(r.unread);
   }, []);
 
+  // Once the first screen has its data, download the likely next pages in the background.
+  useEffect(() => { if (authState === "ready" && detail) warmPages(); }, [authState, detail]);
   useEffect(() => { if (authState === "ready") loadTrips().catch((e) => setError(String(e.message))); }, [loadTrips, authState]);
   useEffect(() => { if (authState === "ready") loadDetail().catch((e) => setError(String(e.message))); }, [loadDetail, authState]);
   useEffect(() => { if (authState === "ready") loadAppConfig().catch(() => {}); }, [loadAppConfig, authState]);
@@ -331,7 +348,8 @@ export default function App() {
         <div className="sidebar-footer">
           <nav className="sidebar-app-nav">
             {APP_TABS.map((t) => (
-              <button key={t} className={t === tab ? "active" : ""} onClick={() => setTab(t)}>{t}</button>
+              <button key={t} className={t === tab ? "active" : ""}
+                onPointerDown={() => preloadPage(t)} onClick={() => setTab(t)}>{t}</button>
             ))}
           </nav>
           {!llmReady && (
@@ -362,7 +380,7 @@ export default function App() {
             <h4>Pages</h4>
             {TRIP_TABS.map((t) => (
               <button key={t} className={t === tab ? "drawer-item active" : "drawer-item"}
-                onClick={() => { setTab(t); setMenuOpen(false); }}>{t}</button>
+                onPointerDown={() => preloadPage(t)} onClick={() => { setTab(t); setMenuOpen(false); }}>{t}</button>
             ))}
             <h4>Trips</h4>
             {trips.map((t) => (
@@ -391,7 +409,7 @@ export default function App() {
               <h4>App</h4>
               {APP_TABS.map((t) => (
                 <button key={t} className={t === tab ? "drawer-item active" : "drawer-item"}
-                  onClick={() => { setTab(t); setMenuOpen(false); }}>{t}</button>
+                  onPointerDown={() => preloadPage(t)} onClick={() => { setTab(t); setMenuOpen(false); }}>{t}</button>
               ))}
               <div className="sidebar-user drawer-user">
                 <span className="hint grow" dir="auto" title={currentUser?.email}>
@@ -408,9 +426,12 @@ export default function App() {
       )}
 
       <main className="main">
+        {/* On every page button, the page's code starts downloading on touch-down, before the
+            tap completes (preloadPage). */}
         <nav className="tabs">
           {TRIP_TABS.map((t) => (
-            <button key={t} className={t === tab ? "tab active" : "tab"} onClick={() => setTab(t)}>{t}</button>
+            <button key={t} className={t === tab ? "tab active" : "tab"}
+              onPointerDown={() => preloadPage(t)} onClick={() => setTab(t)}>{t}</button>
           ))}
         </nav>
 
@@ -435,8 +456,11 @@ export default function App() {
           </div>
         )}
 
-        {/* Keyed by page and trip, so moving away from a page that crashed clears the error. */}
+        {/* Keyed by page and trip, so moving away from a page that crashed clears the error.
+            Every page but Overview downloads on first use; a page whose file can't be fetched
+            throws into this boundary, so the navigation stays usable. */}
         <ErrorBoundary key={`${tab}:${selectedId ?? ""}`} onReset={() => setTab("Overview")}>
+        <Suspense fallback={<PageLoading page={tab} />}>
         {tab === "Import" ? (
           <ImportTab
             trips={trips} selectedId={selectedId} llmReady={llmReady} refresh={refresh}
@@ -467,13 +491,14 @@ export default function App() {
         ) : (
           <BookingsTab key={detail.trip.id} detail={detail} refresh={refresh} homeCurrency={currentUser?.home_currency || null} />
         )}
+        </Suspense>
         </ErrorBoundary>
       </main>
 
       <nav className="bottom-tabs" aria-label="Pages">
         {THUMB_TABS.map(({ tab: t, Icon }) => (
           <button key={t} className={t === tab ? "active" : ""} aria-current={t === tab ? "page" : undefined}
-            onClick={() => setTab(t)}>
+            onPointerDown={() => preloadPage(t)} onClick={() => setTab(t)}>
             <Icon size={20} /><span>{t}</span>
           </button>
         ))}

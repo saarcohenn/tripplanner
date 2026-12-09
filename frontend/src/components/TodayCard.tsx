@@ -4,6 +4,7 @@ import type { PlanDoc, TripDetail } from "../types";
 import { fmtMoney } from "../currencies";
 import { addMin, isoDate, legForDate, nowOrNext, parseDate, toMin } from "../plan";
 import { useMinuteClock } from "../clock";
+import { preloadPage } from "../pages";
 
 /** Whole days from a to b (both YYYY-MM-DD), ignoring the clock. */
 function daysBetween(a: string, b: string): number {
@@ -103,7 +104,7 @@ export default function TodayCard({ detail, onOpenPlan }: { detail: TripDetail; 
         </div>
       </div>
 
-      <button className="cta btn-icon today-open" onClick={onOpenPlan}>
+      <button className="cta btn-icon today-open" onPointerDown={() => preloadPage("Plan")} onClick={onOpenPlan}>
         Open today's plan <ArrowRight size={15} />
       </button>
     </section>

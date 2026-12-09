@@ -54,8 +54,8 @@ The look is a printed itinerary: paper, ink, and one highlighter marking *now*.
   - Before changing a series value, re-validate the set for colour-blind separation in both
     modes (adjacent pairs, ΔE ≥ 8 in OKLab ×100). The dataviz skill's
     `validate_palette.js` does this if you have it.
-  - Map libraries need literal colours, so `TripMap.tsx` mirrors the series values in
-    `CATEGORY_COLORS` and the route ink in `ROUTE_COLOR`. Update both places together.
+  - Map libraries need literal colours, so `frontend/src/mapColors.ts` mirrors the series
+    values in `CATEGORY_COLORS` and the route ink in `ROUTE_COLOR`. Update both places together.
 
 ## Hard rules
 
@@ -123,6 +123,10 @@ The look is a printed itinerary: paper, ink, and one highlighter marking *now*.
   the exact time in `title`. Never show UTC.
 - Each page renders inside an `ErrorBoundary`, so a crash in one page leaves navigation
   working.
+- Every page but Overview downloads its code on first use (`frontend/src/pages.ts`). Meanwhile
+  it shows `PageLoading`, a quiet ink skeleton with no amber. A page that can't be fetched
+  (offline, or renamed by an update) gets a notice card with an ink heading, not the red crash
+  card.
 
 ## Checking a change
 

@@ -366,6 +366,16 @@ body {
    no containing block that would trap the map's positioned overlays. */
 .main > .pad, .main > .plan-layout { animation: rise 0.26s var(--ease-out) both; }
 
+/* A page whose code is still downloading (PageLoading). Hidden for its first 250 ms, so a page
+   that arrives quickly never flashes it, then a quiet skeleton in ink: no amber, because nothing
+   here is "now", and no spinner. */
+.main > .pad.page-loading { animation: fade 0.2s 0.25s both; }
+.page-loading-bar {
+  height: 14px; margin: 12px 0; border-radius: 7px; background: var(--track);
+  animation: soft-pulse 1.6s ease-in-out infinite;
+}
+.page-loading-bar.short { width: 60%; }
+
 /* ---------- boarding-pass deck (the trip countdown) ----------
    One pass per country hop, stacked and auto-cycling, or cascaded via the spread control.
 
@@ -2311,9 +2321,9 @@ svg.lucide { flex: 0 0 auto; vertical-align: -0.15em; }
   }
   .pcard:hover, .todo:hover, button:hover:not(:disabled) { transform: none !important; }
   .pcard:hover .pcard-img { transform: none !important; }
-  /* The bell, spinner and locate pulse are decorative — stop them outright rather than
-     letting the blanket 0.01ms rule spin them imperceptibly fast. */
-  .ringing, .spin-slow, .pulse { animation: none !important; }
+  /* The bell, spinner, locate pulse and loading skeleton are decorative — stop them outright
+     rather than letting the blanket 0.01ms rule spin them imperceptibly fast. */
+  .ringing, .spin-slow, .pulse, .page-loading-bar { animation: none !important; }
 }
 
 /* ---------- phone bottom tab bar ----------
@@ -2382,6 +2392,9 @@ svg.lucide { flex: 0 0 auto; vertical-align: -0.15em; }
   border-radius: 14px; box-shadow: var(--shadow);
 }
 .crash-card h2 { margin-top: 0; color: var(--danger); }
+/* A page that isn't on the phone yet (offline, or renamed by an update) is news, not a fault:
+   the same card with an ink heading, never stamp red. */
+.crash-card.notice h2 { color: var(--text); }
 .crash-detail { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
 
 /* ---------- ranked bars (Expenses → By city) ----------
