@@ -1,6 +1,7 @@
 ---
 name: tripplanner
 description: Turn the places a traveller already chose into a realistic day-by-day itinerary, without ever adding attractions, restaurants or sights they didn't pick. Use it to plan a trip from a list of cities, dates and places, to stress-test an itinerary (too packed, wake-up times, rest, what to drop), to review one day, to brief them on a place on their list, or to pull trip data out of notes or a chat. Trigger on "plan my trip", "make an itinerary", "schedule these places", "is this day too much", "what time should I get to X", even if TripPlanner is never named. It can also write a block the TripPlanner app imports in one paste.
+license: MIT
 compatibility: Works in any agent that reads Agent Skills (Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode and others). Needs no tools or network access; file access only to save the itinerary.
 metadata:
   author: saarcohenn

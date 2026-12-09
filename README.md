@@ -145,6 +145,9 @@ No installer? Copy the `skills/tripplanner` folder into your agent's skills fold
 `~/.claude/skills/` (Claude Code), `~/.codex/skills/` (Codex), `~/.cursor/skills/` (Cursor),
 `~/.gemini/skills/` (Gemini CLI), `~/.copilot/skills/` (GitHub Copilot).
 
+The skill folder is MIT-licensed ([`skills/tripplanner/LICENSE`](skills/tripplanner/LICENSE)):
+copy it, change it and share it, as long as the licence notice travels with it.
+
 When the plan is settled, ask the agent for the **TripPlanner export**. Paste the block into
 **Import → Start a new trip** and the whole trip lands in the app (cities, places, bookings,
 to-dos and the day-by-day plan) without an LLM key.
