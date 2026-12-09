@@ -4,10 +4,13 @@ import {
   TriangleAlert, UtensilsCrossed,
 } from "lucide-react";
 import BoardingPass from "./BoardingPass";
+import DateRangePicker from "./DateRangePicker";
 import DonutChart from "./DonutChart";
 import { PageNotice } from "./ErrorBoundary";
+import { OfflineNotice } from "./OfflineBanner";
 import PageLoading from "./PageLoading";
 import RankedBars from "./RankedBars";
+import TimeField from "./TimeField";
 import TodayCard from "./TodayCard";
 import { isoDate } from "../plan";
 import type { Leg, PlanDoc, Trip, TripDetail } from "../types";
@@ -96,6 +99,8 @@ function sampleDetail(): TripDetail {
 export default function KitchenSink() {
   const [theme, setTheme] = useTheme();
   const [detail] = useState(sampleDetail);
+  const [now] = useState(() => new Date());
+  const minutesAgo = (m: number) => now.getTime() - m * 60_000;
   const money = (v: number) => `¥${Math.round(v).toLocaleString()}`;
 
   return (
@@ -182,6 +187,45 @@ export default function KitchenSink() {
         <PageNotice offline onBack={() => {}} />
         <PageNotice offline={false} onBack={() => {}} />
       </div>
+
+      <h2>Offline: the copy kept for the road</h2>
+      <p className="hint">
+        Overview and Plan from the copy saved the last time there was signal, read-only. The notice
+        in its usual state; for 5 s after a tap on something that needs a connection; after a change
+        that went out with no answer back, until the connection returns; and back online while the
+        trip is read again. Controls that can't be used stay in place, marked unavailable, and a tap
+        says why in the notice. A locked form keeps its values in full ink.
+      </p>
+      <div className="ks-stack">
+        <OfflineNotice offline savedAt={minutesAgo(12)} now={now} onRetry={async () => {}} />
+        <OfflineNotice offline savedAt={minutesAgo(180)} now={now} nudged onRetry={async () => {}} />
+        <OfflineNotice offline savedAt={minutesAgo(12)} now={now} unsure onRetry={async () => {}} />
+        <OfflineNotice offline={false} savedAt={minutesAgo(180)} now={now} />
+      </div>
+      <div className="ks-row">
+        <button className="primary btn-icon unavailable" aria-disabled="true"><Plus size={15} /> New trip</button>
+        <button className="chip-toggle unavailable" aria-disabled="true"><Pencil size={13} /> Edit</button>
+        <button className="small unavailable" aria-disabled="true">Re-analyze</button>
+      </div>
+      <div className="alert small">
+        2 days of this trip aren't in the plan.
+        <button className="inline unavailable" aria-disabled="true">Add them</button>
+      </div>
+      <fieldset className="ro-lock" disabled>
+        <div className="form-grid">
+          <label>Name<input defaultValue="Japan + Korea" /></label>
+          <label>Home airport<input placeholder="e.g. TLV" /></label>
+          <label className="drp-label">Dates
+            <DateRangePicker start="2026-12-01" end="2026-12-22" onChange={() => {}} />
+          </label>
+          <label className="drp-label">No dates yet
+            <DateRangePicker start={null} end={null} onChange={() => {}} />
+          </label>
+          <label>Lands at<TimeField value="17:40" label="Lands at" onSave={() => {}} /></label>
+          <label>Leaves at<TimeField value={null} label="Leaves at" onSave={() => {}} /></label>
+        </div>
+        <button className="primary">Save trip (hidden while locked)</button>
+      </fieldset>
 
       <h2>Inputs</h2>
       <div className="form-grid">

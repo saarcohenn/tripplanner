@@ -1,4 +1,5 @@
 import { lazy, type ComponentType } from "react";
+import { connection, probeServer } from "./connection";
 
 /**
  * A page loaded on demand: its code is a separate file the phone downloads when the page is
@@ -13,36 +14,15 @@ export class ChunkLoadError extends Error {
   name = "ChunkLoadError";
 }
 
-// Set by checkServer(): the phone has signal, but TripPlanner didn't answer (a restart mid-deploy,
-// a home server switched off, Wi-Fi without internet).
-let unreachable = false;
-
 /**
  * The one place that decides "this phone is offline" for a failed page download, so the
  * automatic reload and the notice's wording always agree. A failed fetch can't tell an offline
- * phone from a deploy that replaced the file, so this takes the browser's flag, or a server that
- * didn't answer the last check.
+ * phone from a deploy that replaced the file, so this takes the browser's flag, or the app's own
+ * offline state (connection.ts): the phone may have signal while TripPlanner doesn't answer (a
+ * restart mid-deploy, a home server switched off, Wi-Fi without internet).
  */
 export function looksOffline(): boolean {
-  return navigator.onLine === false || unreachable;
-}
-
-/**
- * Asks the server whether it's up. /api/health is tiny, needs no session, and the service worker
- * never answers for it. Anything but its JSON (a proxy's 502 page, a captive portal's login page,
- * no answer within 5 s) counts as unreachable.
- */
-async function checkServer(): Promise<void> {
-  const stop = new AbortController();
-  const timer = window.setTimeout(() => stop.abort(), 5000);
-  try {
-    const res = await fetch("/api/health", { cache: "no-store", signal: stop.signal });
-    unreachable = !(res.ok && (res.headers.get("content-type") || "").includes("json"));
-  } catch {
-    unreachable = true;
-  } finally {
-    window.clearTimeout(timer);
-  }
+  return navigator.onLine === false || connection.get().offline;
 }
 
 const RELOADED = "chunkReloaded:";
@@ -57,7 +37,7 @@ const RELOADED = "chunkReloaded:";
  * ErrorBoundary's notice and its Reload button.
  */
 async function recover(err: unknown, reloadKey?: string): Promise<never> {
-  if (navigator.onLine !== false) await checkServer();
+  if (navigator.onLine !== false) await probeServer();
   if (reloadKey && !looksOffline()) {
     try {
       if (!sessionStorage.getItem(RELOADED + reloadKey)) {
@@ -83,8 +63,9 @@ export function lazyPage<P extends object>(
   let inflight: Promise<void> | undefined;
   let failed = false;
   // React keeps a failed lazy failed, which is what stops a missing file from retrying in a loop
-  // as it re-renders. So a new attempt (a tap, the warm-up, reopening the map) gets a fresh one;
-  // rendering never starts an attempt.
+  // as it re-renders. So a new attempt (a tap, the warm-up, reopening the map, a page App's
+  // connection gate lets through once the server answers) gets a fresh one; a re-render never
+  // starts an attempt.
   const attempt = () => lazy(() => preload().then(() => ({ default: loaded! }), (err) => {
     failed = true;
     return recover(err, reloadKey);

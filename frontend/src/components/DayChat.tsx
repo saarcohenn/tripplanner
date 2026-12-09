@@ -35,7 +35,8 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
     setProposal(null);
     setSearched([]);
     setError(null);
-    api.get<{ messages: ChatMessage[] }>(`/trips/${tripId}/plan/chat?day_id=${encodeURIComponent(day.id)}`)
+    // In the background: a history that can't load right now mustn't put the whole app offline.
+    api.get<{ messages: ChatMessage[] }>(`/trips/${tripId}/plan/chat?day_id=${encodeURIComponent(day.id)}`, { background: true })
       .then((r) => { if (live) setMessages(r.messages); })
       .catch(() => { /* an empty thread is the normal case */ });
     return () => { live = false; };

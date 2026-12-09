@@ -1,24 +1,32 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowLeft, Bell, CalendarDays, Compass, Ellipsis, Hourglass, House, LogOut, MapPin, Moon, Plus, Sun,
+  ArrowLeft, Bell, CalendarDays, CloudOff, Compass, Ellipsis, Hourglass, House, LogOut, MapPin, Moon, Plus, Sun,
   Trash2, TriangleAlert, Wallet, X,
 } from "lucide-react";
-import { api } from "./api";
+import { api, onUnauthorized, type ReadOpts } from "./api";
+import { clearOfflineCopy, connection, OfflineError, probeServer, readOnly, useConnection } from "./connection";
 import type { AppConfig, Notification, PlanJob, Trip, TripDetail, User } from "./types";
 import OverviewTab from "./components/OverviewTab";
 import {
   BookingsTab, ExpensesTab, ImportTab, PlacesTab, PlanTab, ProfileTab, RoomsTab, SettingsTab, TodosTab,
-  preloadPage, warmPages,
+  preloadPage, warmOfflineCopy, warmPages,
 } from "./pages";
 import PageLoading from "./components/PageLoading";
 import SetupAdminForm from "./components/SetupAdminForm";
 import AuthGate from "./components/AuthGate";
 import ErrorBoundary from "./components/ErrorBoundary";
+import OfflineBanner from "./components/OfflineBanner";
 
 const TABS = ["Overview", "Places", "Plan", "Todos", "Bookings", "Expenses", "Import", "Sharing", "Profile", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 /** Pages scoped to the selected trip vs. app-wide pages (drawer groups them separately). */
 const TRIP_TABS: Tab[] = ["Overview", "Places", "Plan", "Todos", "Bookings", "Expenses"];
+/**
+ * The pages that open offline, read-only: they render from nothing but the copy of the trip the
+ * service worker keeps (Plan's code is kept too, OFFLINE_PAGES in pages.ts). Every other page
+ * needs the server (NeedsConnection below).
+ */
+const OFFLINE_TABS: Tab[] = ["Overview", "Plan"];
 /**
  * The phone's bottom bar: the four pages you reach for while actually travelling, under the thumb.
  * Everything else (todos, bookings, other trips, the app pages) is one tap away in More, which
@@ -34,39 +42,64 @@ const THUMB_TABS: { tab: Tab; Icon: typeof House }[] = [
 // A deep link or a reload on another page (/#Plan): fetch that page's code now, in parallel
 // with the sign-in check, rather than after it. Not decoded: tab names are plain words, and a
 // malformed hash would make decodeURIComponent throw here, before any error boundary exists.
+// Offline, only Plan's: any other page would only say it needs a connection.
 const startTab = window.location.hash.slice(1);
-preloadPage(startTab === "Map" ? "Places" : startTab);
+if (navigator.onLine !== false || startTab === "Plan") preloadPage(startTab === "Map" ? "Places" : startTab);
 
-// The trip on screen survives a reload: a page whose code a deploy renamed reloads the app once
-// (lazyPage.tsx), and so does the notice's Reload button. The hash keeps only the page.
+// The trip on screen survives a reload and a relaunch: a page whose code a deploy renamed reloads
+// the app once (lazyPage.tsx), so does the notice's Reload button, and an offline launch reopens
+// the trip whose copy the service worker kept (the one that was open). The hash keeps only the
+// page. Stored as "<user id>:<trip id>" and forgotten with the copy, so another account signing
+// in on this phone starts on its own newest trip.
 const TRIP_KEY = "tripId";
-function savedTripId(): number | null {
-  try { return Number(sessionStorage.getItem(TRIP_KEY)) || null; } catch { return null; }
+function savedTripId(userId: number | undefined): number | null {
+  try {
+    const [owner, trip] = (localStorage.getItem(TRIP_KEY) || "").split(":").map(Number);
+    return userId != null && owner === userId && trip ? trip : null;
+  } catch { return null; }
+}
+function forgetTrip() {
+  try { localStorage.removeItem(TRIP_KEY); } catch { /* storage blocked */ }
+}
+
+/**
+ * In front of every page, decided as the page is entered (the error boundary around it is keyed by
+ * page and trip, so this mounts afresh each time). A page that needs the server isn't rendered
+ * while the copy is on screen, so it requests neither its code nor its data: offline, it says it
+ * needs a connection; online, it waits for the live answers, then opens. An open page stays open
+ * whatever the connection does next, so a dropped signal never throws away an expense half typed.
+ * A page still downloading its code isn't open yet (Suspense keeps none of its state): if the
+ * download fails for want of a connection, it says it needs one, the same way.
+ */
+function NeedsConnection({ page, offlineOk, children }: { page: Tab; offlineOk: boolean; children: ReactNode }) {
+  const conn = useConnection();
+  const ro = readOnly(conn);
+  const [open, setOpen] = useState(() => offlineOk || !ro);
+  if (!open && !ro) {
+    // A fresh download: an attempt that failed while away stays failed until something asks again.
+    preloadPage(page);
+    setOpen(true);
+  }
+  if (open || !ro) return <>{children}</>;
+  if (!conn.offline) return <PageLoading page={page} />;
+  return (
+    <div className="pad narrow">
+      <p className="hint icon-line">
+        <CloudOff size={14} aria-hidden="true" /> {page} needs a connection. Overview and Plan work offline.
+      </p>
+    </div>
+  );
 }
 
 export default function App() {
   const [authState, setAuthState] = useState<"checking" | "needsSetup" | "loggedOut" | "ready">("checking");
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-
-  useEffect(() => {
-    (async () => {
-      const bootstrap = await api.get<{ needsSetup: boolean }>("/auth/bootstrap-status");
-      if (bootstrap.needsSetup) return setAuthState("needsSetup");
-      const me = await api.get<{ user: User | null }>("/auth/me");
-      if (me.user) {
-        setCurrentUser(me.user);
-        setAuthState("ready");
-      } else {
-        setAuthState("loggedOut");
-      }
-    })().catch(() => setAuthState("loggedOut"));
-  }, []);
-
-  async function logout() {
-    await api.post("/auth/logout");
-    setCurrentUser(null);
-    setAuthState("loggedOut");
-  }
+  const userId = currentUser?.id;
+  const conn = useConnection();
+  const ro = readOnly(conn);
+  // Controls that need the server stay where they are, marked unavailable, and a tap explains
+  // (connection.blocked(), shown in the offline notice).
+  const unavailable = (c: boolean) => (c ? " unavailable" : "");
 
   // App-wide (not trip-scoped) pages, drawer-grouped separately from TRIP_TABS. Settings is
   // admin-only global config; everyone else manages their own LLM key/budget/prompt in Profile.
@@ -76,11 +109,14 @@ export default function App() {
 
   const [trips, setTrips] = useState<Trip[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  useEffect(() => {
-    if (selectedId == null) return;
-    try { sessionStorage.setItem(TRIP_KEY, String(selectedId)); } catch { /* storage blocked */ }
-  }, [selectedId]);
   const [detail, setDetail] = useState<TripDetail | null>(null);
+  const openTripId = detail?.trip.id;
+  // Remembered once the trip is on screen, not when it's picked: a trip picked offline that has no
+  // copy would otherwise be what every later offline launch opened, instead of the one that's kept.
+  useEffect(() => {
+    if (openTripId == null || userId == null) return;
+    try { localStorage.setItem(TRIP_KEY, `${userId}:${openTripId}`); } catch { /* storage blocked */ }
+  }, [openTripId, userId]);
   // Tab is deep-linkable via the URL hash (e.g. /#Plan) and kept in sync for reload/PWA re-entry
   const [tab, setTab] = useState<Tab>(() => {
     const h = decodeURIComponent(window.location.hash.slice(1));
@@ -131,33 +167,63 @@ export default function App() {
   // doesn't fire again for the same job.
   const handledJobRef = useRef<string | null>(null);
 
-  const loadTrips = useCallback(async () => {
-    const t = await api.get<Trip[]>("/trips");
+  // The loaders resolve to whether their answer was live (false: it came from the copy).
+  const loadTrips = useCallback(async (opts?: ReadOpts) => {
+    const { data: t, savedAt } = await api.read<Trip[]>("/trips", { ...opts, shows: "list" });
     setTrips(t);
-    // Back on the trip from before a reload if it's still listed, else the newest.
-    const saved = savedTripId();
+    // Back on the trip from before a reload or relaunch if it's still listed, else the newest.
+    const saved = savedTripId(userId);
     setSelectedId((cur) => cur ?? (t.some((x) => x.id === saved) ? saved : (t[0]?.id ?? null)));
-  }, []);
+    return savedAt == null;
+  }, [userId]);
 
-  const loadDetail = useCallback(async () => {
-    if (selectedId == null) return setDetail(null);
-    setDetail(await api.get<TripDetail>(`/trips/${selectedId}`));
-  }, [selectedId]);
+  // A trip that couldn't be opened for want of a connection and isn't in the copy either (only
+  // trips opened with signal are kept), so the page can say that rather than "select a trip".
+  const [unkeptTrip, setUnkeptTrip] = useState<number | null>(null);
+  const loadDetail = useCallback(async (opts?: ReadOpts) => {
+    if (selectedId == null) { setDetail(null); return true; }
+    try {
+      const { data, savedAt } = await api.read<TripDetail>(`/trips/${selectedId}`, { ...opts, shows: "trip" });
+      setDetail(data);
+      setUnkeptTrip(null);
+      return savedAt == null;
+    } catch (e) {
+      // Never another trip's details under this one's name (one switched to offline, not kept).
+      setDetail((d) => (d && d.trip.id !== selectedId ? null : d));
+      if (e instanceof OfflineError) {
+        setUnkeptTrip(selectedId);
+        connection.tripNotKept();
+      }
+      const status = (e as { status?: number }).status;
+      if (status !== 404 && status !== 403) throw e;
+      // Deleted, or no longer shared with you (say while the copy was on screen): that's the live
+      // answer, so catching up isn't left waiting on it. Off the screen and out of the next launch;
+      // the live trip list decides what opens instead, never this trip again.
+      setDetail(null);
+      if (savedTripId(userId) === selectedId) forgetTrip();
+      setError("That trip was deleted or is no longer shared with you.");
+      setSelectedId(null);
+      await loadTrips().catch(() => {});
+      setSelectedId((cur) => (cur === selectedId ? null : cur));
+      return true;
+    }
+  }, [selectedId, userId, loadTrips]);
 
   const loadAppConfig = useCallback(async () => {
     setAppConfig(await api.get<AppConfig>("/app-config"));
   }, []);
 
   const loadNotifications = useCallback(async () => {
-    const r = await api.get<{ items: Notification[]; unread: number }>("/notifications");
+    const r = await api.get<{ items: Notification[]; unread: number }>("/notifications", { background: true });
     setNotifications(r.items);
     setUnreadCount(r.unread);
   }, []);
 
-  // Once the first screen has its data, download the likely next pages in the background.
-  useEffect(() => { if (authState === "ready" && detail) warmPages(); }, [authState, detail]);
-  useEffect(() => { if (authState === "ready") loadTrips().catch((e) => setError(String(e.message))); }, [loadTrips, authState]);
-  useEffect(() => { if (authState === "ready") loadDetail().catch((e) => setError(String(e.message))); }, [loadDetail, authState]);
+  // Offline is a state the offline notice shows, not an error for the red banner.
+  const showError = (e: unknown) => { if (!(e instanceof OfflineError)) setError(String((e as Error).message)); };
+  // The first loads count as app start (ReadOpts.boot): on a weak signal they show the copy.
+  useEffect(() => { if (authState === "ready") loadTrips({ boot: true }).catch(showError); }, [loadTrips, authState]);
+  useEffect(() => { if (authState === "ready") loadDetail({ boot: true }).catch(showError); }, [loadDetail, authState]);
   useEffect(() => { if (authState === "ready") loadAppConfig().catch(() => {}); }, [loadAppConfig, authState]);
   // Polled rather than pushed — invites are infrequent, not worth an SSE channel just for this.
   useEffect(() => {
@@ -178,7 +244,8 @@ export default function App() {
   async function toggleNotifications() {
     const opening = !notifOpen;
     setNotifOpen(opening);
-    if (opening && unreadCount > 0) {
+    // Offline, opening the bell marks nothing read (the count was the last one known).
+    if (opening && unreadCount > 0 && !connection.get().offline) {
       await api.post("/notifications/read-all");
       setUnreadCount(0);
     }
@@ -197,6 +264,133 @@ export default function App() {
     await Promise.all([loadTrips(), loadDetail()]);
   }, [loadTrips, loadDetail]);
 
+  // Set when the sign-in check failed for want of a connection (and with no copy to open instead).
+  const bootFailedOffline = useRef(false);
+
+  /** The session is over (logout, a 401, a signed-out /auth/me): nothing of it stays on the phone. */
+  const signedOut = useCallback(async () => {
+    forgetTrip();
+    await clearOfflineCopy();
+    connection.fresh(); // the copy is gone: the next session must not open read-only "updating"
+    bootFailedOffline.current = false;
+    // Held in memory too: the next account to sign in must not see this one's trip while its own loads.
+    setTrips([]);
+    setSelectedId(null);
+    setDetail(null);
+    setNotifications([]);
+    setUnreadCount(0);
+    setCurrentUser(null);
+    setAuthState("loggedOut");
+  }, []);
+  useEffect(() => onUnauthorized(() => { void signedOut(); }), [signedOut]);
+
+  /** A new session (login, or the first admin set up): the copy was the previous session's. */
+  const signedIn = useCallback(async (user: User) => {
+    forgetTrip();
+    await clearOfflineCopy();
+    connection.fresh();
+    setCurrentUser(user);
+    setAuthState("ready");
+  }, []);
+
+  // Who is signed in. Offline, the service worker answers from its copy (which keeps only who you
+  // are), so the installed app opens on the trip instead of the login screen. With no copy, it's
+  // the login screen, and catching up checks again once the connection is back.
+  const checkSession = useCallback(async () => {
+    try {
+      const bootstrap = await api.get<{ needsSetup: boolean }>("/auth/bootstrap-status", { boot: true });
+      if (bootstrap.needsSetup) return setAuthState("needsSetup");
+      const me = await api.get<{ user: User | null }>("/auth/me", { boot: true });
+      bootFailedOffline.current = false;
+      if (!me.user) return void signedOut();
+      if (savedTripId(me.user.id) == null) forgetTrip(); // kept by another account
+      setCurrentUser(me.user);
+      setAuthState("ready");
+    } catch (e) {
+      bootFailedOffline.current = e instanceof OfflineError;
+      setAuthState("loggedOut");
+    }
+  }, [signedOut]);
+  useEffect(() => { void checkSession(); }, [checkSession]);
+
+  // The session lives on the server, so only the server can end it: offline, logging out would
+  // look done and then quietly come back on the next load with signal. Asked first, since the
+  // signal may have gone without the app noticing yet: refused then, the session and the copy stay.
+  async function logout() {
+    if (connection.get().offline || !(await probeServer())) return connection.blocked();
+    await api.post("/auth/logout");
+    await signedOut();
+  }
+
+  // Back online, or Retry with the copy still on screen: read again everything the copy stood in
+  // for. Only when who is signed in, the trip list and the open trip all come back live is nothing
+  // on screen a copy any more (connection.fresh()), and Plan and Overview take edits again. One
+  // run at a time; a failed one waits for the next try.
+  // fresh() waits for the live answers to be on screen (the effect below): the store updates
+  // synchronously, ahead of them, so calling it here would render the copy with edits back on.
+  const [caughtUp, setCaughtUp] = useState(0);
+  useEffect(() => { if (caughtUp) connection.fresh(); }, [caughtUp]);
+  const catching = useRef<Promise<void> | null>(null);
+  const catchUp = useCallback((): Promise<void> => {
+    if (catching.current) return catching.current;
+    const run = (async () => {
+      if (authState === "ready") {
+        const [me, tripsLive, tripLive] = await Promise.all([
+          api.read<{ user: User | null }>("/auth/me"), loadTrips(), loadDetail(),
+        ]);
+        if (!me.data.user) return void (await signedOut()); // the session ended while away
+        setCurrentUser(me.data.user); // the copy kept only who you are
+        if (me.savedAt == null && tripsLive && tripLive) setCaughtUp((n) => n + 1);
+        loadNotifications().catch(() => {});
+      } else if (authState === "loggedOut" && bootFailedOffline.current) {
+        await checkSession();
+      }
+    })().catch(() => { /* not back yet, or the server erred: the next try */ })
+      .finally(() => { catching.current = null; });
+    catching.current = run;
+    return run;
+  }, [authState, loadTrips, loadDetail, loadNotifications, signedOut, checkSession]);
+
+  // Every way back from offline catches up, not only Retry: an answer from the server (the probe,
+  // or any request) clears `offline`, and this notices.
+  const wasOffline = useRef(false);
+  useEffect(() => {
+    const was = wasOffline.current;
+    wasOffline.current = conn.offline;
+    if (was && !conn.offline) void catchUp();
+  }, [conn.offline, catchUp]);
+
+  /** Retry: is TripPlanner there? Online already but still on the copy, it catches up too. */
+  const retryNow = useCallback(async () => {
+    const up = await probeServer();
+    if (up && connection.get().copyFrom != null) await catchUp();
+  }, [catchUp]);
+  // While away, try on our own: every 20 s, when the phone says it's back online, and when the app
+  // comes back to the front (an installed iPhone app has no reload). navigator.onLine is a hint.
+  const away = conn.offline || conn.copyFrom != null;
+  useEffect(() => {
+    if (!away || authState === "checking") return;
+    const retry = () => { void retryNow(); };
+    const onVisible = () => { if (document.visibilityState === "visible") retry(); };
+    const id = window.setInterval(retry, 20_000);
+    window.addEventListener("online", retry);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("online", retry);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [away, authState, retryNow]);
+
+  // Once the first screen has its data, and only with signal (never on an offline launch):
+  // download the pages the phone needs offline and the likely next ones, and have the worker
+  // fill in the reads an offline launch needs (the first launch ran before it was installed).
+  useEffect(() => {
+    if (authState !== "ready" || openTripId == null || conn.offline) return;
+    warmPages();
+    warmOfflineCopy(["/api/auth/bootstrap-status", "/api/auth/me", "/api/trips", `/api/trips/${openTripId}`]);
+  }, [authState, openTripId, conn.offline]);
+
   // Only nag about staleness when a plan actually exists — while the user is still
   // collecting legs/places (no plan yet) the first generation is started from the Plan tab.
   const planOutdated =
@@ -208,6 +402,7 @@ export default function App() {
   // slow/high-end models) — this just kicks it off; the SSE subscription below reports back.
   const generatePlan = useCallback(async () => {
     if (!detail) return;
+    if (readOnly(connection.get())) return connection.blocked();
     setError(null);
     try {
       setPlanJob(await api.post<PlanJob>(`/trips/${detail.trip.id}/generate-plan`));
@@ -218,6 +413,7 @@ export default function App() {
 
   const reAdvise = useCallback(async () => {
     if (!detail) return;
+    if (readOnly(connection.get())) return connection.blocked();
     setError(null);
     try {
       setPlanJob(await api.post<PlanJob>(`/trips/${detail.trip.id}/advise`));
@@ -251,15 +447,18 @@ export default function App() {
     : null;
 
   // Plan watcher: when the trip data changes (places added on the map, legs edited, …)
-  // and auto-replan is on, regenerate the daily schedule after a short quiet period.
+  // and auto-replan is on, regenerate the daily schedule after a short quiet period. Never from
+  // the copy: whether the plan is out of date is known once the trip has been read live again.
   useEffect(() => {
-    if (!planOutdated || !autoReplan || !llmReady || busy) return;
+    if (!planOutdated || !autoReplan || !llmReady || busy || ro) return;
     if (replanTimer.current) window.clearTimeout(replanTimer.current);
     replanTimer.current = window.setTimeout(() => { void generatePlan(); }, 4000);
     return () => { if (replanTimer.current) window.clearTimeout(replanTimer.current); };
-  }, [planOutdated, autoReplan, llmReady, busy, detail?.trip.plan_version, generatePlan]);
+  }, [planOutdated, autoReplan, llmReady, busy, ro, detail?.trip.plan_version, generatePlan]);
 
+  // Read-only, these say so before asking anything (prompt, confirm) that couldn't be acted on.
   async function createTrip() {
+    if (readOnly(connection.get())) return connection.blocked();
     const name = window.prompt("Trip name?");
     if (!name) return;
     const t = await api.post<Trip>("/trips", { name });
@@ -269,19 +468,27 @@ export default function App() {
   }
 
   async function deleteTrip(id: number) {
+    if (readOnly(connection.get())) return connection.blocked();
     if (!window.confirm("Delete this trip and everything in it?")) return;
     await api.del(`/trips/${id}`);
     setSelectedId(null);
     await loadTrips();
   }
 
+  // A page's code starts downloading on touch-down. Read-only, only for the pages that open then.
+  const touchPage = (t: Tab) => { if (!ro || OFFLINE_TABS.includes(t)) preloadPage(t); };
+
   if (authState === "checking") return null;
   if (authState === "needsSetup") {
-    return <SetupAdminForm onDone={(user) => { setCurrentUser(user); setAuthState("ready"); }} />;
+    return <SetupAdminForm onDone={(user) => { void signedIn(user); }} />;
   }
   if (authState === "loggedOut") {
-    return <AuthGate onLogin={(user) => { setCurrentUser(user); setAuthState("ready"); }} />;
+    return <AuthGate onLogin={(user) => { void signedIn(user); }} />;
   }
+
+  // A trip picked offline that has no copy: named, with the way back to the one that is kept.
+  const unkept = unkeptTrip != null && unkeptTrip === selectedId;
+  const keptTrip = unkept ? trips.find((t) => t.id === savedTripId(userId) && t.id !== selectedId) : undefined;
 
   return (
     <div className="app">
@@ -324,7 +531,9 @@ export default function App() {
         </div>
         </div>
         <h1><Compass size={18} className="brand-mark" /> TripPlanner</h1>
-        <button className="primary btn-icon" onClick={createTrip}><Plus size={15} /> New trip</button>
+        <button className={`primary btn-icon${unavailable(ro)}`} aria-disabled={ro || undefined} onClick={createTrip}>
+          <Plus size={15} /> New trip
+        </button>
         <ul className="trip-list">
           {trips.map((t) => (
             <li key={t.id} className={t.id === selectedId ? "active" : ""}>
@@ -340,8 +549,8 @@ export default function App() {
                   <span className="trip-shared-badge" title={sharedLabel(t)!}>{sharedLabel(t)}</span>
                 )}
               </button>
-              <button className="trip-del" title="Delete trip" aria-label={`Delete ${t.name}`}
-                onClick={() => deleteTrip(t.id)}><Trash2 size={14} /></button>
+              <button className={`trip-del${unavailable(ro)}`} title="Delete trip" aria-label={`Delete ${t.name}`}
+                aria-disabled={ro || undefined} onClick={() => deleteTrip(t.id)}><Trash2 size={14} /></button>
             </li>
           ))}
         </ul>
@@ -349,7 +558,7 @@ export default function App() {
           <nav className="sidebar-app-nav">
             {APP_TABS.map((t) => (
               <button key={t} className={t === tab ? "active" : ""}
-                onPointerDown={() => preloadPage(t)} onClick={() => setTab(t)}>{t}</button>
+                onPointerDown={() => touchPage(t)} onClick={() => setTab(t)}>{t}</button>
             ))}
           </nav>
           {!llmReady && (
@@ -361,7 +570,8 @@ export default function App() {
             <span className="hint grow" dir="auto" title={currentUser?.email}>
               {currentUser?.display_name || currentUser?.email}
             </span>
-            <button className="sidebar-logout" title="Log out" aria-label="Log out" onClick={logout}>
+            <button className={`sidebar-logout${unavailable(conn.offline)}`} title="Log out" aria-label="Log out"
+              aria-disabled={conn.offline || undefined} onClick={logout}>
               <LogOut size={16} />
             </button>
           </div>
@@ -380,7 +590,7 @@ export default function App() {
             <h4>Pages</h4>
             {TRIP_TABS.map((t) => (
               <button key={t} className={t === tab ? "drawer-item active" : "drawer-item"}
-                onPointerDown={() => preloadPage(t)} onClick={() => { setTab(t); setMenuOpen(false); }}>{t}</button>
+                onPointerDown={() => touchPage(t)} onClick={() => { setTab(t); setMenuOpen(false); }}>{t}</button>
             ))}
             <h4>Trips</h4>
             {trips.map((t) => (
@@ -398,25 +608,28 @@ export default function App() {
                     <span className="trip-shared-badge" title={sharedLabel(t)!}>{sharedLabel(t)}</span>
                   )}
                 </button>
-                <button className="trip-del" title="Delete trip" aria-label={`Delete ${t.name}`}
-                  onClick={() => deleteTrip(t.id)}><Trash2 size={14} /></button>
+                {/* Read-only, the drawer closes, so the notice that explains is in view. */}
+                <button className={`trip-del${unavailable(ro)}`} title="Delete trip" aria-label={`Delete ${t.name}`}
+                  aria-disabled={ro || undefined}
+                  onClick={() => { if (ro) setMenuOpen(false); void deleteTrip(t.id); }}><Trash2 size={14} /></button>
               </div>
             ))}
-            <button className="drawer-item" onClick={() => { setMenuOpen(false); void createTrip(); }}>
+            <button className={`drawer-item${unavailable(ro)}`} aria-disabled={ro || undefined}
+              onClick={() => { setMenuOpen(false); void createTrip(); }}>
               <Plus size={16} /> New trip
             </button>
             <div className="drawer-app">
               <h4>App</h4>
               {APP_TABS.map((t) => (
                 <button key={t} className={t === tab ? "drawer-item active" : "drawer-item"}
-                  onPointerDown={() => preloadPage(t)} onClick={() => { setTab(t); setMenuOpen(false); }}>{t}</button>
+                  onPointerDown={() => touchPage(t)} onClick={() => { setTab(t); setMenuOpen(false); }}>{t}</button>
               ))}
               <div className="sidebar-user drawer-user">
                 <span className="hint grow" dir="auto" title={currentUser?.email}>
                   {currentUser?.display_name || currentUser?.email}
                 </span>
-                <button className="sidebar-logout" title="Log out" aria-label="Log out"
-                  onClick={() => { setMenuOpen(false); void logout(); }}>
+                <button className={`sidebar-logout${unavailable(conn.offline)}`} title="Log out" aria-label="Log out"
+                  aria-disabled={conn.offline || undefined} onClick={() => { setMenuOpen(false); void logout(); }}>
                   <LogOut size={16} />
                 </button>
               </div>
@@ -427,14 +640,15 @@ export default function App() {
 
       <main className="main">
         {/* On every page button, the page's code starts downloading on touch-down, before the
-            tap completes (preloadPage). */}
+            tap completes (touchPage). */}
         <nav className="tabs">
           {TRIP_TABS.map((t) => (
             <button key={t} className={t === tab ? "tab active" : "tab"}
-              onPointerDown={() => preloadPage(t)} onClick={() => setTab(t)}>{t}</button>
+              onPointerDown={() => touchPage(t)} onClick={() => setTab(t)}>{t}</button>
           ))}
         </nav>
 
+        <OfflineBanner onRetry={retryNow} />
         {error && (
           <div className="banner error icon-line" onClick={() => setError(null)}>
             <TriangleAlert size={14} /> <span className="grow">{error}</span> <X size={14} />
@@ -448,19 +662,24 @@ export default function App() {
         {planOutdated && !busy && detail && !APP_TABS.includes(tab) && (
           <div className="banner warn">
             Plan is out of date with your latest changes.
+            {/* Read-only, auto re-planning waits for the live trip (the plan watcher above). */}
             {llmReady
               ? autoReplan
-                ? " Auto re-planning shortly…"
-                : <button className="inline" onClick={generatePlan}>Regenerate now</button>
+                ? (ro ? "" : " Auto re-planning shortly…")
+                : <button className={`inline${unavailable(ro)}`} aria-disabled={ro || undefined}
+                    onClick={generatePlan}>Regenerate now</button>
               : " Add an LLM key in Profile to generate it."}
           </div>
         )}
 
-        {/* Keyed by page and trip, so moving away from a page that crashed clears the error.
+        {/* Keyed by page and trip, so moving away from a page that crashed clears the error, and
+            each entry to a page decides afresh whether it can open without a connection.
             Every page but Overview downloads on first use; a page whose file can't be fetched
             throws into this boundary, so the navigation stays usable. */}
-        <ErrorBoundary key={`${tab}:${selectedId ?? ""}`} onReset={() => setTab("Overview")}>
+        <ErrorBoundary key={`${tab}:${selectedId ?? ""}`} onReset={() => setTab("Overview")}
+          offlineOk={OFFLINE_TABS.includes(tab)}>
         <Suspense fallback={<PageLoading page={tab} />}>
+        <NeedsConnection page={tab} offlineOk={OFFLINE_TABS.includes(tab)}>
         {tab === "Import" ? (
           <ImportTab
             trips={trips} selectedId={selectedId} llmReady={llmReady} refresh={refresh}
@@ -473,7 +692,20 @@ export default function App() {
         ) : tab === "Settings" ? (
           <SettingsTab currentUser={currentUser!} />
         ) : !detail ? (
-          <p className="hint pad">Select or create a trip.</p>
+          unkept ? (
+            <div className="pad narrow">
+              <p className="hint icon-line">
+                <CloudOff size={14} aria-hidden="true" />
+                <span>
+                  <bdi>{trips.find((t) => t.id === selectedId)?.name || "This trip"}</bdi> isn't saved on this
+                  phone yet. Open it once with signal to keep it.
+                </span>
+              </p>
+              {keptTrip && <button onClick={() => setSelectedId(keptTrip.id)}>Back to <bdi>{keptTrip.name}</bdi></button>}
+            </div>
+          ) : (
+            <p className="hint pad">Select or create a trip.</p>
+          )
         ) : tab === "Overview" ? (
           // key: remount per trip so form state seeded from the trip doesn't survive a trip switch
           <OverviewTab key={detail.trip.id} detail={detail} refresh={refresh} onOpenPlan={() => setTab("Plan")} />
@@ -491,6 +723,7 @@ export default function App() {
         ) : (
           <BookingsTab key={detail.trip.id} detail={detail} refresh={refresh} homeCurrency={currentUser?.home_currency || null} />
         )}
+        </NeedsConnection>
         </Suspense>
         </ErrorBoundary>
       </main>
@@ -498,7 +731,7 @@ export default function App() {
       <nav className="bottom-tabs" aria-label="Pages">
         {THUMB_TABS.map(({ tab: t, Icon }) => (
           <button key={t} className={t === tab ? "active" : ""} aria-current={t === tab ? "page" : undefined}
-            onPointerDown={() => preloadPage(t)} onClick={() => setTab(t)}>
+            onPointerDown={() => touchPage(t)} onClick={() => setTab(t)}>
             <Icon size={20} /><span>{t}</span>
           </button>
         ))}

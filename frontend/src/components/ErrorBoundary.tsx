@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { RotateCcw, TriangleAlert, WifiOff } from "lucide-react";
+import { connection } from "../connection";
 import { looksOffline } from "../lazyPage";
 
 type Props = {
@@ -7,6 +8,8 @@ type Props = {
   onReset?: () => void;
   /** Shown instead of the crash card, for a part of a page (the day map). */
   fallback?: (error: Error) => ReactNode;
+  /** A page meant to work offline (Plan): its notice can't send you to it. */
+  offlineOk?: boolean;
 };
 type State = { error: Error | null };
 
@@ -18,7 +21,7 @@ type State = { error: Error | null };
  */
 export default class ErrorBoundary extends Component<Props, State> {
   state: State = { error: null };
-  private listening = false;
+  private unfollow: (() => void) | null = null;
   private onConnection = () => this.forceUpdate();
 
   static getDerivedStateFromError(error: Error): State {
@@ -33,18 +36,26 @@ export default class ErrorBoundary extends Component<Props, State> {
   componentDidUpdate() { this.follow(); }
   componentWillUnmount() { this.follow(true); }
 
-  /** While a page's code couldn't be fetched, its wording follows the connection as it changes. */
+  /**
+   * While a page's code couldn't be fetched, its wording follows the connection as it changes: the
+   * browser's flag, and the app's own offline state (looksOffline), which moves without it.
+   */
   private follow(stop = false) {
     const want = !stop && this.state.error?.name === "ChunkLoadError";
-    if (want === this.listening) return;
+    if (want === (this.unfollow != null)) return;
     if (want) {
       window.addEventListener("online", this.onConnection);
       window.addEventListener("offline", this.onConnection);
+      const unsubscribe = connection.subscribe(this.onConnection);
+      this.unfollow = () => {
+        window.removeEventListener("online", this.onConnection);
+        window.removeEventListener("offline", this.onConnection);
+        unsubscribe();
+      };
     } else {
-      window.removeEventListener("online", this.onConnection);
-      window.removeEventListener("offline", this.onConnection);
+      this.unfollow?.();
+      this.unfollow = null;
     }
-    this.listening = want;
   }
 
   render() {
@@ -56,7 +67,7 @@ export default class ErrorBoundary extends Component<Props, State> {
       <div className="pad narrow">
         {/* A page whose code couldn't be fetched isn't a crash: say what's true and how to fix it. */}
         {error.name === "ChunkLoadError" ? (
-          <PageNotice offline={looksOffline()} onBack={back} />
+          <PageNotice offline={looksOffline()} offlineOk={this.props.offlineOk} onBack={back} />
         ) : (
           <div className="crash-card" role="alert">
             <h2 className="icon-line"><TriangleAlert size={18} /> This page hit a problem</h2>
@@ -74,13 +85,17 @@ export default class ErrorBoundary extends Component<Props, State> {
  * A page whose code isn't on the phone. It's news, not a fault, so the heading is ink rather
  * than stamp red. Exported for the kitchen sink.
  */
-export function PageNotice({ offline, onBack }: { offline: boolean; onBack?: () => void }) {
+export function PageNotice({ offline, offlineOk = false, onBack }: { offline: boolean; offlineOk?: boolean; onBack?: () => void }) {
   return (
     <div className="crash-card notice" role="alert">
       {offline ? (
         <>
           <h2 className="icon-line"><WifiOff size={18} /> Not on this phone yet</h2>
-          <p>You're offline, and this page hasn't been downloaded yet. Connect, then tap Reload.</p>
+          <p>
+            {offlineOk
+              ? "This page didn't finish saving on this phone. Connect, then tap Reload."
+              : "This page isn't saved on this phone yet. Overview and Plan work offline."}
+          </p>
         </>
       ) : (
         <>

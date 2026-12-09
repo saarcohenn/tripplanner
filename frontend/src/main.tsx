@@ -2,6 +2,7 @@ import React, { Suspense, lazy } from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { connection, OfflineError } from "./connection";
 import "leaflet/dist/leaflet.css";
 import "./styles.css";
 
@@ -19,9 +20,22 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   </React.StrictMode>
 );
 
-// Kill switch: opening /?reset drops the service worker and everything it cached, then reloads
-// clean from the server. It's the undo for the day an installed copy keeps serving a broken
-// shell after a bad deploy or a rollback — no deleting and re-adding the home-screen icon.
+// Most save handlers don't catch their own errors. Offline, that used to be a tap that silently
+// did nothing; now a change that couldn't reach the server makes the offline notice say so: that
+// nothing changed when it was never sent, or to check once back online when it went out and no
+// answer came back (the server may have saved it, so trying again could save it twice).
+window.addEventListener("unhandledrejection", (e) => {
+  if (e.reason instanceof OfflineError) {
+    e.preventDefault();
+    if (e.reason.sent) connection.unsure();
+    else connection.blocked();
+  }
+});
+
+// Kill switch: opening /?reset drops the service worker and everything it cached (the app's
+// files and the trip copy kept for the road), then reloads clean from the server. It's the undo
+// for the day an installed copy keeps serving a broken shell after a bad deploy or a rollback —
+// no deleting and re-adding the home-screen icon.
 const resetting = new URLSearchParams(location.search).has("reset");
 if (resetting) {
   (async () => {

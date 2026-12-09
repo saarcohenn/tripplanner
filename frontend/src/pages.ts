@@ -31,16 +31,85 @@ export function preloadPage(tab: string): void {
   PRELOAD.get(tab)?.().catch(() => {});
 }
 
-/** Resolves once the service worker controls the page (or after a timeout), so the files
- *  fetched next go through it and land in its cache. */
+let updateCheck: Promise<void> | null = null;
+
+/**
+ * Resolves once the newest service worker controls the page (or after a timeout), so the files
+ * fetched next go through it and land in the cache it keeps. Any controller isn't enough: on the
+ * first launch after an update, the previous release's worker still controls the page while the
+ * new one installs, and whatever it stores goes into the cache the new one deletes on taking
+ * over. So this asks the registration once whether a newer worker is out (every caller waits for
+ * that one answer, which can take a second or two), and while one is installing or waiting, or
+ * the page isn't controlled by the active one, waits for the handover.
+ */
 export function whenControlled(timeoutMs = 10_000): Promise<void> {
   const sw = navigator.serviceWorker;
-  if (!sw || sw.controller) return Promise.resolve();
+  if (!sw) return Promise.resolve();
+  let stopped = false;
+  const handedOver = (async () => {
+    const reg = await sw.ready;
+    // Offline, or no newer worker: carry on.
+    await (updateCheck ??= reg.update().then(() => {}, () => {}));
+    while (!stopped && (reg.installing || reg.waiting || !sw.controller || sw.controller !== reg.active)) {
+      await nextChange(sw, reg);
+    }
+  })();
+  const timeout = new Promise<void>((resolve) => window.setTimeout(resolve, timeoutMs));
+  return Promise.race([handedOver, timeout]).finally(() => { stopped = true; });
+}
+
+/** The next handover, or a step of the worker on its way in (an install that fails ends it). */
+function nextChange(sw: ServiceWorkerContainer, reg: ServiceWorkerRegistration): Promise<void> {
   return new Promise((resolve) => {
-    const done = () => { sw.removeEventListener("controllerchange", done); resolve(); };
+    const incoming = reg.installing || reg.waiting;
+    const done = () => {
+      window.clearTimeout(poll);
+      sw.removeEventListener("controllerchange", done);
+      reg.removeEventListener("updatefound", done);
+      incoming?.removeEventListener("statechange", done);
+      resolve();
+    };
+    const poll = window.setTimeout(done, 1000);
     sw.addEventListener("controllerchange", done);
-    window.setTimeout(done, timeoutMs);
+    reg.addEventListener("updatefound", done);
+    incoming?.addEventListener("statechange", done);
   });
+}
+
+let warmUrls: string[] = [];
+let warmOnHandover = false;
+let persistAsked = false;
+
+/**
+ * Ask the service worker to keep a copy of these reads for the road (it fetches only those it
+ * lacks). Needed because the first launch, and the first launch after an update, make their
+ * sign-in check and first loads before the newest worker controls the page, so they were never
+ * stored. Also asks, once, that the browser keep this site's storage rather than evict it: only in
+ * the installed app, the one taken on the road. In a browser tab Firefox puts that question to the
+ * person in a popup, which nobody on a desktop needs; the others decide quietly.
+ */
+export function warmOfflineCopy(urls: string[]): void {
+  const sw = navigator.serviceWorker;
+  if (!sw) return;
+  warmUrls = urls;
+  const post = () => sw.controller?.postMessage({ type: "tp-warm", api: warmUrls });
+  // A worker whose install outlasted the wait gets the list when it takes over.
+  if (!warmOnHandover) { warmOnHandover = true; sw.addEventListener("controllerchange", post); }
+  void whenControlled().then(post);
+  if (!persistAsked && installed()) {
+    persistAsked = true;
+    void (async () => {
+      try {
+        if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();
+      } catch { /* not offered: the browser decides */ }
+    })();
+  }
+}
+
+/** Opened from the home screen (an installed app), not in a browser tab. */
+function installed(): boolean {
+  return window.matchMedia?.("(display-mode: standalone)").matches
+    || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 }
 
 /** iOS Safari has no requestIdleCallback; a short timeout stands in for it. */

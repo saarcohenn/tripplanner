@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import {
-  Clock, ExternalLink, Hourglass, Lightbulb, RefreshCw, ScrollText, Sparkles, TriangleAlert, X,
+  Clock, CloudOff, ExternalLink, Hourglass, Lightbulb, RefreshCw, ScrollText, Sparkles, TriangleAlert, X,
 } from "lucide-react";
 import { api, gmapsLink } from "../api";
+import { connection, OfflineError, readOnly, useConnection } from "../connection";
 import type { Place, PlaceInsight } from "../types";
 
 type Loaded = { insight: PlaceInsight | null; generated_at: string | null };
@@ -20,19 +21,34 @@ export default function PlaceInsightPanel({ place, city, llmReady, onClose }: {
   const [data, setData] = useState<Loaded | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Read-only, the text on screen is the one kept for the road; fetching more needs a connection.
+  const conn = useConnection();
+  const ro = readOnly(conn);
+  const unavailable = ro ? " unavailable" : "";
+  // Offline, and this place's background isn't in the copy (it is kept once the place has been
+  // opened with signal). Asked for again once the connection is back.
+  const [notKept, setNotKept] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => { if (notKept && !conn.offline) setAttempt((n) => n + 1); }, [notKept, conn.offline]);
 
   // Re-fetch per place, and clear first so the previous place's text never sits under a new title.
   useEffect(() => {
     let live = true;
     setData(null);
     setError(null);
+    setNotKept(false);
     api.get<Loaded>(`/places/${place.id}/insight`)
       .then((r) => { if (live) setData(r); })
-      .catch(() => { if (live) setData({ insight: null, generated_at: null }); });
+      .catch((e) => {
+        if (!live) return;
+        setData({ insight: null, generated_at: null });
+        setNotKept(e instanceof OfflineError);
+      });
     return () => { live = false; };
-  }, [place.id]);
+  }, [place.id, attempt]);
 
   async function generate(refresh: boolean) {
+    if (readOnly(connection.get())) return connection.blocked();
     setLoading(true);
     setError(null);
     try {
@@ -60,13 +76,20 @@ export default function PlaceInsightPanel({ place, city, llmReady, onClose }: {
 
       {place.notes && <p className="insight-note" dir="auto">{place.notes}</p>}
 
-      {!insight && !loading && (
+      {!insight && !loading && notKept && (
+        <p className="hint icon-line">
+          <CloudOff size={13} aria-hidden="true" /> Not saved on this phone yet. Open this place once with signal to keep its background.
+        </p>
+      )}
+
+      {!insight && !loading && !notKept && (
         <div className="insight-empty">
           <p className="hint">
             No background for this place yet. Fetching it costs one small LLM call, and it's cached
             afterwards — the plan itself is never changed by this.
           </p>
-          <button className="primary btn-icon" onClick={() => generate(false)} disabled={!llmReady}
+          <button className={`primary btn-icon${unavailable}`} aria-disabled={ro || undefined}
+            onClick={() => generate(false)} disabled={!llmReady}
             title={llmReady ? "" : "Add an LLM key in Profile first"}>
             <Sparkles size={14} className="ai-mark" /> Tell me about this place
           </button>
@@ -120,7 +143,8 @@ export default function PlaceInsightPanel({ place, city, llmReady, onClose }: {
             <a className="icon-line" href={gmapsLink(place)} target="_blank" rel="noreferrer">
               Open in Google Maps <ExternalLink size={11} />
             </a>
-            <button className="small btn-icon" onClick={() => generate(true)} disabled={!llmReady}>
+            <button className={`small btn-icon${unavailable}`} aria-disabled={ro || undefined}
+              onClick={() => generate(true)} disabled={!llmReady}>
               <RefreshCw size={12} /> Regenerate
             </button>
           </div>

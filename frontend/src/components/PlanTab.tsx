@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { parseSqliteUtc, relativeTime, useMinuteClock } from "../clock";
+import { connection, readOnly, useConnection } from "../connection";
 import {
   blankDay, ensureDayIds, fmtDayLabel, fmtDayShort, fromMin, hopBetween, hopShortfall, isoDate,
   itemForPlace, legForDate, moveDayToDate, nowOrNext, retimeDay, scaffoldPlan, toMin, TRANSPORT_FALLBACK,
@@ -41,8 +42,9 @@ function mapStartsOpen(): boolean {
   return saved ? saved === "open" : !window.matchMedia("(max-width: 1110px)").matches;
 }
 // This file runs before the trip has loaded, so a map that will be showing starts downloading
-// now, alongside the trip, instead of after Plan's first render.
-if (mapStartsOpen()) DayMap.preload().catch(() => {});
+// now, alongside the trip, instead of after Plan's first render. Not on a phone that knows it's
+// offline: the map can't draw without the network, so Plan says that instead (the day card).
+if (navigator.onLine !== false && mapStartsOpen()) DayMap.preload().catch(() => {});
 
 const KIND_ICON: Record<string, typeof MapPin> = {
   visit: MapPin, meal: UtensilsCrossed, transit: TrainFront, rest: BedDouble,
@@ -94,6 +96,17 @@ export default function PlanTab({
   const { trip, plan, legs, places, bookings } = detail;
   const advising = busy && planJob?.kind === "advisor";
   const narrow = useNarrow();
+  // The copy kept for the road is read-only (offline, or back online until the live trip has
+  // replaced it): what would change the plan stays where it is and answers a tap with the reason,
+  // in the offline notice. It unlocks one render late, once the live plan has been adopted into
+  // `doc` below, so an edit can never start from the copy and be saved over newer changes.
+  const conn = useConnection();
+  const writable = !readOnly(conn);
+  const [unlocked, setUnlocked] = useState(writable);
+  useEffect(() => { setUnlocked(writable); }, [writable]);
+  const ro = !writable || !unlocked;
+  const guard = (fn: () => void) => () => (ro ? connection.blocked() : fn());
+  const unavailable = (c: boolean) => (c ? " unavailable" : "");
 
   const placeById = useMemo(() => new Map(places.map((p) => [p.id, p])), [places]);
   const advisor: AdvisorDoc | null = plan?.advisor_json ? safeParse<AdvisorDoc>(plan.advisor_json) : null;
@@ -179,7 +192,10 @@ export default function PlanTab({
   const dayAlerts = (advisor?.pacing_alerts || []).filter((a) => a.date === activeDate);
   const dayNotes = (advisor?.day_notes || []).filter((n) => n.date === activeDate);
 
-  const [editing, setEditing] = useState(false);
+  // Editing ends when the plan turns read-only, and stays ended once it's back.
+  const [editingOn, setEditing] = useState(false);
+  const editing = editingOn && !ro;
+  useEffect(() => { if (ro) setEditing(false); }, [ro]);
   // Closed by default on a phone, where the map pushed the first stop of the day three-quarters
   // of the way down the screen; remembered either way once you've chosen.
   const [showMap, setShowMapState] = useState(mapStartsOpen);
@@ -598,11 +614,13 @@ export default function PlanTab({
           it never adds new attractions.
         </p>
         <div className="plan-start">
-          <button className="primary btn-icon" onClick={buildScaffold} disabled={!plannable}
+          <button className={`primary btn-icon${unavailable(ro)}`} aria-disabled={ro || undefined}
+            onClick={guard(buildScaffold)} disabled={!plannable}
             title={plannable ? "" : "Set the trip dates (or a leg's dates) on the Overview tab first"}>
             <Pencil size={15} /> Build it myself
           </button>
-          <button className="btn-icon" onClick={generatePlan} disabled={!llmReady || busy}>
+          <button className={`btn-icon${unavailable(ro)}`} aria-disabled={ro || undefined}
+            onClick={generatePlan} disabled={!llmReady || busy}>
             <Sparkles size={15} className="ai-mark" /> {llmReady ? "Generate with AI" : "Add an LLM key in Profile first"}
           </button>
         </div>
@@ -679,20 +697,23 @@ export default function PlanTab({
           </h2>
           <div className="plan-head-actions">
             <button
-              className={`chip-toggle${editing ? " active" : ""}`} aria-pressed={editing}
-              onClick={() => setEditing((v) => !v)}
+              className={`chip-toggle${editing ? " active" : ""}${unavailable(ro)}`} aria-pressed={editing}
+              aria-disabled={ro || undefined} onClick={guard(() => setEditing((v) => !v))}
             ><Pencil size={13} /> {editing ? "Done editing" : "Edit"}</button>
-            {/* Opening starts the map's download: a fresh attempt, if it failed before (offline). */}
+            {/* Only a view, so it works offline too (the day card then says the map needs a
+                connection). Opening starts the map's download: a fresh attempt, if it failed before. */}
             <button className={`chip-toggle${showMap ? " active" : ""}`} aria-pressed={showMap}
               onClick={() => {
-                if (!showMap && stops.length) DayMap.preload().catch(() => {});
+                if (!showMap && stops.length && !looksOffline()) DayMap.preload().catch(() => {});
                 setShowMap((v) => !v);
               }}><MapIcon size={13} /> Map</button>
-            <button className="chip-toggle" onClick={() => setSurveyOpen(true)}><Route size={13} /> Transport</button>
+            <button className={`chip-toggle${unavailable(ro)}`} aria-disabled={ro || undefined}
+              onClick={guard(() => setSurveyOpen(true))}><Route size={13} /> Transport</button>
             {/* Without a key it explains itself on tap: a greyed-out button with the reason in a
-                hover tooltip says nothing at all on a phone. */}
-            <button className={`chip-toggle${llmReady ? "" : " unavailable"}`} disabled={busy}
-              onClick={llmReady ? generatePlan : () => setNeedKey((v) => !v)}
+                hover tooltip says nothing at all on a phone. Read-only, the offline notice explains. */}
+            <button className={`chip-toggle${llmReady && !ro ? "" : " unavailable"}`} disabled={busy}
+              aria-disabled={ro || undefined}
+              onClick={ro ? connection.blocked : llmReady ? generatePlan : () => setNeedKey((v) => !v)}
               title={llmReady ? "Replace this plan with a generated one" : "Needs an LLM key — add one in Profile"}>
               <Sparkles size={13} className="ai-mark" /> Regenerate
             </button>
@@ -704,8 +725,13 @@ export default function PlanTab({
           </div>
         )}
 
+        {/* An edit made as the signal dropped stays on screen, unsaved, until this sends it. */}
         {saveState === "error" && (
-          <div className="alert icon-line"><TriangleAlert size={13} /> Couldn't save: {saveError}</div>
+          <div className="alert icon-line">
+            <TriangleAlert size={13} /> <span className="grow">Couldn't save: {saveError}</span>
+            <button className={`inline${unavailable(ro)}`} aria-disabled={ro || undefined}
+              onClick={guard(() => { if (docRef.current) void flush(docRef.current); })}>Try again</button>
+          </div>
         )}
         {doc.notes && <p className="hint" dir="auto">{doc.notes}</p>}
 
@@ -745,7 +771,8 @@ export default function PlanTab({
         {missingDays > 0 && (
           <div className="alert small">
             {missingDays} {missingDays === 1 ? "day of this trip isn't" : "days of this trip aren't"} in the plan.
-            <button className="inline" onClick={addMissingDays}>Add them</button>
+            <button className={`inline${unavailable(ro)}`} aria-disabled={ro || undefined}
+              onClick={guard(addMissingDays)}>Add them</button>
           </div>
         )}
 
@@ -759,8 +786,10 @@ export default function PlanTab({
               </span>
             </div>
 
-            {/* How this city gets crossed — the number every travel estimate below comes from. */}
-            <button className={`transport-chip${mode ? "" : " unset"}`} onClick={() => setSurveyOpen(true)}>
+            {/* How this city gets crossed — the number every travel estimate below comes from.
+                Read-only, it keeps its look, because it says that as well as changing it. */}
+            <button className={`transport-chip${mode ? "" : " unset"}`} aria-disabled={ro || undefined}
+              onClick={guard(() => setSurveyOpen(true))}>
               {(() => { const Icon = TRANSPORT_ICON[mode] || Route; return <Icon size={13} />; })()}
               {mode
                 ? <>Getting around {day.city || "here"}: <strong>{transportLabel(mode)}</strong></>
@@ -806,6 +835,11 @@ export default function PlanTab({
                 <p className="hint icon-line">
                   <MapPinOff size={14} /> Nothing on today's plan has coordinates yet. Pin places on the Places tab and they'll show up here.
                 </p>
+              </div>
+            ) : looksOffline() ? (
+              // Its tiles come from the network, so offline the map isn't even downloaded.
+              <div className="day-map empty">
+                <p className="hint icon-line"><MapPinOff size={14} /> The map needs a connection.</p>
               </div>
             ) : (
               // A map that can't load (offline, say) costs the map, not the day's plan. While its
@@ -1086,7 +1120,8 @@ export default function PlanTab({
               </summary>
             <div className="row spread">
               <h2 className="icon-line">Trip review</h2>
-              <button className="small" onClick={reAdvise} disabled={!llmReady || advising}>{advising ? "…" : "Re-analyze"}</button>
+              <button className={`small${unavailable(ro)}`} aria-disabled={ro || undefined}
+                onClick={reAdvise} disabled={!llmReady || advising}>{advising ? "…" : "Re-analyze"}</button>
             </div>
             <p className="hint">
               The advisor never suggests new places — it only tells you what to drop, when to rest, and
@@ -1099,7 +1134,8 @@ export default function PlanTab({
               <div className="alert small icon-line">
                 <TriangleAlert size={12} />
                 <span className="grow">You've edited the plan since this was written.</span>
-                <button className="inline" onClick={reAdvise} disabled={!llmReady || advising}>
+                <button className={`inline${unavailable(ro)}`} aria-disabled={ro || undefined}
+                  onClick={reAdvise} disabled={!llmReady || advising}>
                   {advising ? "Re-reading…" : "Re-analyze"}
                 </button>
               </div>
@@ -1126,7 +1162,8 @@ export default function PlanTab({
                       <div key={i} className="alert">
                         <strong dir="auto">{s.place_name}</strong> — <span dir="auto">{s.reason}</span>
                         {s.place_id != null && placeById.get(s.place_id)?.status === "active" && (
-                          <button className="small" onClick={() => dropPlace(s.place_id)}>Drop it</button>
+                          <button className={`small${unavailable(ro)}`} aria-disabled={ro || undefined}
+                            onClick={guard(() => void dropPlace(s.place_id))}>Drop it</button>
                         )}
                       </div>
                     ))}

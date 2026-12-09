@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Compass } from "lucide-react";
+import { CloudOff, Compass } from "lucide-react";
 import { api } from "../api";
+import { OfflineError, useConnection } from "../connection";
 import type { User } from "../types";
 
 export default function AuthGate({ onLogin }: { onLogin: (user: User) => void }) {
@@ -10,7 +11,9 @@ export default function AuthGate({ onLogin }: { onLogin: (user: User) => void })
   const [displayName, setDisplayName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [offlineNote, setOfflineNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { offline } = useConnection();
 
   async function submit(e: React.FormEvent) {
     // The submit event itself is what a password manager watches, so it has to happen — the
@@ -18,6 +21,7 @@ export default function AuthGate({ onLogin }: { onLogin: (user: User) => void })
     e.preventDefault();
     setError(null);
     setNotice(null);
+    setOfflineNote(null);
     if (!email || !password) return setError("Email and password are required");
     setBusy(true);
     try {
@@ -30,7 +34,11 @@ export default function AuthGate({ onLogin }: { onLogin: (user: User) => void })
         setMode("login");
       }
     } catch (e: any) {
-      setError(e.message);
+      // No connection, or something other than TripPlanner answered (a proxy's error page): the
+      // browser's own "Failed to fetch" / "Load failed" would say nothing useful. A state, said in
+      // ink like the note above, not in the red of a wrong password.
+      if (e instanceof OfflineError) setOfflineNote(`You're offline. ${mode === "login" ? "Logging in" : "Signing up"} needs a connection.`);
+      else setError(e.message);
     } finally {
       setBusy(false);
     }
@@ -40,6 +48,7 @@ export default function AuthGate({ onLogin }: { onLogin: (user: User) => void })
     setMode(next);
     setError(null);
     setNotice(null);
+    setOfflineNote(null);
   }
 
   return (
@@ -50,6 +59,12 @@ export default function AuthGate({ onLogin }: { onLogin: (user: User) => void })
         <p className="auth-tagline">The places you chose, day by day — with now marked.</p>
       </div>
       <h2>{mode === "login" ? "Log in" : "Sign up"}</h2>
+      {/* A state, not an error: ink, an icon and the word (the session lives on the server). */}
+      {offline && (
+        <p className="hint icon-line">
+          <CloudOff size={14} aria-hidden="true" /> You're offline. Log in once you have signal; after that, Overview and Plan stay readable without it.
+        </p>
+      )}
       {/*
         A real <form> with a submit button and named, autocomplete-tagged fields. iOS Safari
         only offers to save a password — and only fills one back in, including in an installed
@@ -83,6 +98,11 @@ export default function AuthGate({ onLogin }: { onLogin: (user: User) => void })
           />
         </label>
         {error && <div className="alert">{error}</div>}
+        {offlineNote && (
+          <p className="hint icon-line" role="status">
+            <CloudOff size={14} aria-hidden="true" /> {offlineNote}
+          </p>
+        )}
         {notice && <p className="hint">{notice}</p>}
         <button className="primary" type="submit" disabled={busy}>
           {busy ? "…" : mode === "login" ? "Log in" : "Sign up"}

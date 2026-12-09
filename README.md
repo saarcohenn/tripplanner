@@ -113,9 +113,14 @@ Installable on iOS/Android (Add to Home Screen). A bottom tab bar keeps Overview
 Places and Expenses under your thumb (everything else is under **More**), with a
 `trip › page` breadcrumb top bar, and the day and the expense cards hold down to 320px.
 
+Overview and Plan stay readable offline: with no signal (or one bar), the app opens on the
+copy of the trip saved the last time you had signal, read-only, with a notice saying how old
+it is. Editing, and the pages that need the server, come back once it answers again. The copy
+lives only on that phone, and logging out or another account logging in deletes it.
+
 If an installed copy ever seems stuck on an old version after an update, open
-`https://<your-host>/?reset`: it drops the offline cache and reloads straight from the
-server — no need to delete and re-add the home-screen icon.
+`https://<your-host>/?reset`: it drops both caches, the app's files and the trip copy, and
+reloads straight from the server — no need to delete and re-add the home-screen icon.
 
 <p>
   <img src="docs/screenshots/mobile-plan.png" width="290" alt="The day on a phone">

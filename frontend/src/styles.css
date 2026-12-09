@@ -638,6 +638,21 @@ body {
 .banner.error { background: var(--banner-error-bg); color: var(--banner-error-fg); border-color: var(--banner-error-bd); cursor: pointer; }
 .banner.warn { background: var(--banner-warn-bg); color: var(--banner-warn-fg); border-color: var(--banner-warn-bd); }
 .banner.busy { background: var(--banner-busy-bg); color: var(--banner-busy-fg); border-color: var(--banner-busy-bd); }
+/* Offline, or still showing the copy kept for the road: a state, not an error, so it wears the
+   busy banner's ink tint with a cloud and the word, never stamp red or amber. Its second line is
+   where every control that can't work right now says why (OfflineBanner.tsx). --text on
+   --banner-busy-bg 14.3:1 light / 12.9:1 dark; --muted on it 5.1:1 / 6.1:1. */
+.banner.offline {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--banner-busy-bg); color: var(--banner-busy-fg); border-color: var(--banner-busy-bd);
+}
+.banner.offline > svg { flex: 0 0 auto; }
+.banner.offline strong { color: var(--text); }
+.banner.offline time { font-variant-numeric: tabular-nums; }
+.banner-sub { color: var(--muted); }
+/* A plain button.inline, pulled into the banner's padding so it doesn't make the banner taller;
+   on a phone the touch floor still makes it 44px. */
+.banner.offline .banner-retry { flex: 0 0 auto; margin: -6px -6px -6px 0; }
 
 /* ---------- buttons ---------- */
 button {
@@ -702,6 +717,23 @@ label.block.row > input { width: auto; display: inline; }
 
 .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .form-grid label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); font-weight: 500; }
+/* A form shown read-only (the copy kept for the road): one disabled fieldset locks every field in
+   it, the date and time pickers included. Values stay in full ink on the tinted card, so it reads
+   as a printed sheet, not a greyed-out form (--text on --card-tint 15.5:1 light / 13.6:1 dark).
+   The buttons that would save are hidden, and so are placeholders: the full-ink fill would make
+   an empty field's hint read as a value. */
+fieldset.ro-lock { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.ro-lock:disabled :is(input, select, textarea, .drp-field, .time-field) {
+  opacity: 1; color: var(--text); -webkit-text-fill-color: var(--text);
+  background: var(--card-tint); cursor: default;
+}
+/* A time field's input is a transparent filler over its wrapper's border (see TimeField.tsx). */
+fieldset.ro-lock:disabled .time-field input { background: none; }
+fieldset.ro-lock:disabled :is(button:not(.drp-field), .drp-clear, .drp-placeholder) { display: none; }
+fieldset.ro-lock:disabled ::placeholder { color: transparent; -webkit-text-fill-color: transparent; }
+fieldset.ro-lock:disabled .time-field.empty::after { content: none; }
+/* Reordering legs is an edit too. Hidden in place, so the leg names don't move. */
+.leg-drag-handle:disabled { visibility: hidden; }
 
 /* ---------- typography ---------- */
 h2 { font-size: 17px; margin: 20px 0 10px; letter-spacing: -0.2px; }
@@ -2429,8 +2461,20 @@ svg.lucide { flex: 0 0 auto; vertical-align: -0.15em; }
   background: var(--accent); color: var(--on-accent); vertical-align: 1px;
 }
 .plan-row .item.live.next .live-pill { background: var(--selected); color: var(--on-selected); }
-/* Looks unavailable but still answers a tap with the reason. */
-.chip-toggle.unavailable { opacity: 0.55; }
+/* Can't be used right now (offline, no LLM key) but still answers a tap with the reason. Muted
+   ink on the card with a dashed edge reads as "not now" without a new hue; the 0.55 opacity this
+   replaced measured 3.75:1, under the floor (--muted on --card is 5.85:1 light / 6.85:1 dark). A
+   primary button drops its ink fill. Never dimmed further when also disabled. Icon buttons that
+   never show an edge (trip delete, log out) keep none, and don't tint on hover either. */
+button.unavailable, button.unavailable:hover:not(:disabled) {
+  color: var(--muted); background: var(--card); border: 1px dashed var(--border-strong);
+  box-shadow: none; transform: none; cursor: default;
+}
+button.unavailable:disabled { opacity: 1; }
+.trip-del.unavailable, .trip-del.unavailable:hover:not(:disabled),
+.sidebar-logout.unavailable, .sidebar-logout.unavailable:hover:not(:disabled) {
+  background: none; border-color: transparent; color: var(--muted);
+}
 
 /* ---------- kitchen sink (/?kitchen) ---------- */
 .ks-scroll { height: 100%; overflow-y: auto; }

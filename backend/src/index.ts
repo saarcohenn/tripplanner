@@ -7,12 +7,28 @@ import { authRouter } from "./authRoutes.js";
 
 const app = express();
 app.use(express.json({ limit: "5mb" }));
+// API answers are never stored by the browser: the service worker's copy for the road (redacted,
+// and wiped on logout) is the only one kept on a phone. A route that sets its own Cache-Control
+// after this, like the place photo, keeps it.
+app.use("/api", (_req, res, next) => { res.setHeader("Cache-Control", "no-store"); next(); });
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.use("/api/auth", authRouter);
 app.use("/api", api);
 // An API path no route knows answers in JSON like every other API error, never with the app's
 // HTML page. (Signed out, requireUser has already answered 401.)
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
+// So does a request that fails before any route runs: a body over the limit above, or JSON that
+// doesn't parse. Express's own error page is HTML, and the app takes an HTML answer for something
+// between the phone and TripPlanner, so a file that was too big came out as "You're offline".
+app.use("/api", (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) return next(err);
+  const status = Number(err?.status || err?.statusCode) || 500;
+  res.status(status).json({
+    error: err?.type === "entity.too.large" ? "That's too big to send (5 MB at most)."
+      : status < 500 ? "TripPlanner couldn't read that request."
+      : "Something went wrong on the server.",
+  });
+});
 
 // In the Docker image the built frontend is copied next to dist/ as public/.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

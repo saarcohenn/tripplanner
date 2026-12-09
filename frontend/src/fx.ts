@@ -237,7 +237,8 @@ const inFlight = new Map<string, Promise<FxResponse>>();
 function fetchRates(key: string, home: string, symbols: string[], dates: string[]): Promise<FxResponse> {
   const running = inFlight.get(key);
   if (running) return running;
-  const p = api.get<FxResponse>(`/fx/${home}?symbols=${symbols.join(",")}&dates=${dates.join(",")}`)
+  // In the background: rates that can't be fetched right now mustn't put the whole app offline.
+  const p = api.get<FxResponse>(`/fx/${home}?symbols=${symbols.join(",")}&dates=${dates.join(",")}`, { background: true })
     .then((data) => {
       memo.delete(key); // re-inserted at the end, so the oldest key is the first to go
       memo.set(key, { at: Date.now(), data });

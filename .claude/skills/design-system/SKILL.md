@@ -41,6 +41,10 @@ The look is a printed itinerary: paper, ink, and one highlighter marking *now*.
   an **icon and a word**, so colour is never the only signal. Don't put red next to green as
   the only difference between two states (the pair is indistinguishable for the most common
   colour blindness).
+- **Offline is a state, not an error.** The offline notice (`.banner.offline`) wears the busy
+  banner's ink tint with a cloud icon and the word "Offline": never stamp red (nothing is
+  wrong with the trip) and never amber (it isn't "now"). Its second line is where every
+  control that can't work offline says why.
 - **`--good`** is for a quiet "saved / done" confirmation only. Don't use it for status
   scales.
 - **Charts and map pins** use `--series-1…6` plus `--series-other`, and only there. The set
@@ -97,7 +101,9 @@ The look is a printed itinerary: paper, ink, and one highlighter marking *now*.
   with letter-spacing.
 - Words are plain. Name a thing by what the traveller wants ("Sharing", not "Rooms";
   "Review this day", not "Read this day"). Label a bare number ("5 stops"). A control that
-  can't be used says why on tap, because hover tooltips don't exist on a phone.
+  can't be used says why on tap, because hover tooltips don't exist on a phone. It stays in
+  place as `button.unavailable` (a `--muted` label on `--card`, a dashed `--border-strong`
+  edge, no fill), never faded with opacity: 0.55 measured 3.75:1, under the floor.
 
 ## Layout: phone first
 

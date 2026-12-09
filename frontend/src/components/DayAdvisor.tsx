@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import {
-  BedDouble, Clock, Flame, Hourglass, RefreshCw, Sparkles, Sunrise, TrainFront, TriangleAlert,
+  BedDouble, Clock, CloudOff, Flame, Hourglass, RefreshCw, Sparkles, Sunrise, TrainFront, TriangleAlert,
   Wallet, Wind,
 } from "lucide-react";
 import { api } from "../api";
+import { connection, OfflineError, readOnly, useConnection } from "../connection";
 import type { DayAdvice, DayAdviceResult, PlanDay } from "../types";
 
 const POINT_ICON: Record<string, typeof Flame> = {
@@ -32,6 +33,15 @@ export default function DayAdvisor({ tripId, day, llmReady }: {
   const [at, setAt] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Read-only, the read on screen is the one kept for the road; asking again needs a connection.
+  const conn = useConnection();
+  const ro = readOnly(conn);
+  const unavailable = ro ? " unavailable" : "";
+  // Offline, and this day's read isn't in the copy (a day's read is kept once it has been opened
+  // with signal). Asked for again once the connection is back.
+  const [notKept, setNotKept] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => { if (notKept && !conn.offline) setAttempt((n) => n + 1); }, [notKept, conn.offline]);
 
   // Re-fetch per day, cleared first so one day's read never sits under another day's heading.
   useEffect(() => {
@@ -40,13 +50,15 @@ export default function DayAdvisor({ tripId, day, llmReady }: {
     setStale(false);
     setAt(null);
     setError(null);
+    setNotKept(false);
     api.get<DayAdviceResult>(`/trips/${tripId}/plan/day-advice?day_id=${encodeURIComponent(day.id)}`)
       .then((r) => { if (live) { setAdvice(r.advice); setStale(r.stale); setAt(r.generated_at); } })
-      .catch(() => { /* no advice yet is the normal case */ });
+      .catch((e) => { if (live && e instanceof OfflineError) setNotKept(true); /* else: no read yet, the normal case */ });
     return () => { live = false; };
-  }, [tripId, day.id]);
+  }, [tripId, day.id, attempt]);
 
   async function run(refresh: boolean) {
+    if (readOnly(connection.get())) return connection.blocked();
     setBusy(true);
     setError(null);
     try {
@@ -66,7 +78,8 @@ export default function DayAdvisor({ tripId, day, llmReady }: {
       <div className="row spread">
         <h3 className="icon-line"><Sparkles size={14} className="ai-mark" /> This day</h3>
         {advice && (
-          <button className="small btn-icon" onClick={() => run(true)} disabled={!llmReady || busy}>
+          <button className={`small btn-icon${unavailable}`} aria-disabled={ro || undefined}
+            onClick={() => run(true)} disabled={!llmReady || busy}>
             <RefreshCw size={12} /> {busy ? "…" : "Re-read"}
           </button>
         )}
@@ -77,13 +90,20 @@ export default function DayAdvisor({ tripId, day, llmReady }: {
       )}
       {error && <div className="alert small icon-line"><TriangleAlert size={12} /> {error}</div>}
 
-      {!advice && !busy && (
+      {!advice && !busy && notKept && (
+        <p className="hint icon-line">
+          <CloudOff size={13} aria-hidden="true" /> This day's review isn't saved on this phone. Open the day once with signal to keep it.
+        </p>
+      )}
+
+      {!advice && !busy && !notKept && (
         <>
           <p className="hint">
             Nothing read for this day yet. It looks at this day alone — how full it is, what the order
             costs you in travel, whether the morning works — and says at most three things.
           </p>
-          <button className="primary btn-icon" onClick={() => run(false)} disabled={!llmReady || busy}
+          <button className={`primary btn-icon${unavailable}`} aria-disabled={ro || undefined}
+            onClick={() => run(false)} disabled={!llmReady || busy}
             title={llmReady ? "" : "Add an LLM key in Profile first"}>
             <Sparkles size={14} className="ai-mark" /> Review this day
           </button>

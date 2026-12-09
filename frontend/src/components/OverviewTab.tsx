@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, GripVertical } from "lucide-react";
 import { airportCode } from "../airports";
 import { api } from "../api";
+import { readOnly, useConnection } from "../connection";
 import type { Leg, TripDetail } from "../types";
 import BoardingPass from "./BoardingPass";
 import TodayCard from "./TodayCard";
@@ -27,8 +28,24 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
   onOpenPlan: () => void;
 }) {
   const { trip, legs, places } = detail;
+  // The copy kept for the road is read-only: a fieldset locks every field at once, values in full
+  // ink, and hides the buttons that would save (fieldset.ro-lock in styles.css). Expanding a leg
+  // still works.
+  const ro = readOnly(useConnection());
   const [form, setForm] = useState({ ...trip });
+  // The form is seeded once, maybe from the copy. While locked it follows the trip on screen, so
+  // the live trip is in it by the time it unlocks; anything typed before the signal dropped and
+  // not saved yet is kept. `gen` remounts an open leg's fields, which hold their own values.
+  const [seed, setSeed] = useState({ detail, gen: 0 });
+  if (detail !== seed.detail) {
+    const untouched = JSON.stringify(form) === JSON.stringify({ ...seed.detail.trip });
+    if (ro && untouched) setForm({ ...trip });
+    setSeed({ detail, gen: ro ? seed.gen + 1 : seed.gen });
+  }
   const [newLeg, setNewLeg] = useState({ city: "", country: "", arrive_date: "", depart_date: "" });
+  // Locked and empty, the add-a-leg form is three blank boxes: it shows read-only only to keep a
+  // draft typed before the signal dropped in sight.
+  const showAddLeg = !ro || Object.values(newLeg).some(Boolean);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [dragId, setDragId] = useState<number | null>(null);
   const [overId, setOverId] = useState<number | null>(null);
@@ -120,6 +137,7 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
       <div className="ov-cols">
       <section className="ov-col">
       <h2>Trip details</h2>
+      <fieldset className="ro-lock" disabled={ro}>
       <div className="form-grid">
         <label>Name <input dir="auto" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
         <label>Type
@@ -151,11 +169,14 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
         <textarea dir="auto" rows={3} value={form.notes ?? ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
       </label>
       <button className="primary" onClick={saveTrip}>Save trip</button>
+      </fieldset>
       </section>
 
       <section className="ov-col">
       <h2>Legs (cities, in order)</h2>
+      {showAddLeg && (
       <div className="add-row leg-add-row">
+        <fieldset className="ro-lock" disabled={ro}>
         <div className="two-col">
           <label className="block">City
             <input dir="auto" placeholder="e.g. Seoul" value={newLeg.city} onChange={(e) => setNewLeg({ ...newLeg, city: e.target.value })} />
@@ -172,7 +193,9 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
           />
         </label>
         <button className="primary" onClick={addLeg}>+ Add leg</button>
+        </fieldset>
       </div>
+      )}
 
       <div className="leg-list">
         {legs.map((l) => {
@@ -187,7 +210,7 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
             >
               <div className="leg-head">
                 <button
-                  type="button" className="leg-drag-handle" aria-label="Drag to reorder"
+                  type="button" className="leg-drag-handle" aria-label="Drag to reorder" disabled={ro}
                   onPointerDown={(e) => { e.preventDefault(); startDrag(l.id); }}
                 ><GripVertical size={15} /></button>
                 <button className="leg-summary" onClick={() => setExpanded(open ? null : l.id)}>
@@ -201,6 +224,7 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
               </div>
               {open && (
                 <div className="leg-body">
+                  <fieldset className="ro-lock" disabled={ro} key={seed.gen}>
                   <div className="two-col">
                     <label className="block">City
                       <input dir="auto" defaultValue={l.city} onBlur={(e) => e.target.value !== l.city && updateLeg(l, { city: e.target.value })} />
@@ -252,12 +276,13 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
                     <span />
                     <button className="danger small" onClick={() => deleteLeg(l)}>Delete leg</button>
                   </div>
+                  </fieldset>
                 </div>
               )}
             </div>
           );
         })}
-        {legs.length === 0 && <p className="hint">No legs yet — add your first city above.</p>}
+        {legs.length === 0 && <p className="hint">No legs yet{showAddLeg ? " — add your first city above" : ""}.</p>}
       </div>
       <p className="hint">
         Tip: the leg a place belongs to decides which day-range it can be scheduled in. Drag the grip handle to
