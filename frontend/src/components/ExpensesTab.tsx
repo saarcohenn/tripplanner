@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ChevronDown, ChevronRight, CreditCard, Globe, Hotel, Plane, Plus, ShoppingBag, Ticket,
-  TrainFront, UtensilsCrossed, X,
+  TrainFront, TriangleAlert, UtensilsCrossed, X,
 } from "lucide-react";
 import { api } from "../api";
 import type { Expense, TripDetail } from "../types";
@@ -12,6 +12,7 @@ import { DatePicker } from "./DateRangePicker";
 import DonutChart, { type Slice } from "./DonutChart";
 import RankedBars from "./RankedBars";
 import { fmtMoney } from "../currencies";
+import { approxNote, convert, fxDate, HomeTotal, notCounted, rowHint, uncountedNote, useRateBook } from "../fx";
 import { fmtDayLabel, tripDates } from "../plan";
 
 const CATS = ["flights", "food", "transport", "lodging", "activities", "shopping", "other"] as const;
@@ -125,7 +126,6 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
     date: "", notes: "", currency: trip.currency || "USD",
   });
   const [expanded, setExpanded] = useState<number | null>(null);
-  const [rates, setRates] = useState<Record<string, number> | null>(null);
 
   // Newest day first by default: on a trip the day you are adding to is today's.
   const [order, setOrder] = useState<Order>(() => loadView(trip.id).order || "newest");
@@ -138,16 +138,10 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
   useEffect(() => { saveView(trip.id, { order, collapsed: [...collapsed] }); }, [trip.id, order, collapsed]);
 
   const home = homeCurrency || trip.currency || "USD";
-  useEffect(() => {
-    api.get<{ rates: Record<string, number> }>(`/fx/${home}`).then((r) => setRates(r.rates)).catch(() => setRates(null));
-  }, [home]);
-
-  /** Convert to home currency; falls back to the raw amount when the rate is unknown. */
-  function toHome(amount: number, currency: string): { value: number; exact: boolean } {
-    if (currency === home) return { value: amount, exact: true };
-    const rate = rates?.[currency];
-    return rate ? { value: amount / rate, exact: true } : { value: amount, exact: false };
-  }
+  const book = useRateBook(home, detail);
+  // Before the first answer there is nothing honest to show: no rates yet is not "spent nothing",
+  // and a sum of only the home-currency rows would be a wrong number, so every total waits.
+  const ready = book.ready;
 
   async function add() {
     if (!form.title || form.amount === "") return;
@@ -173,37 +167,29 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
 
   const legName = new Map(legs.map((l) => [l.id, l.city]));
 
-  let anyInexact = false;
-  const conv = (amount: number, currency: string) => {
-    const r = toHome(amount, currency);
-    if (!r.exact) anyInexact = true;
-    return r.value;
-  };
+  // Each row converted once, at the rate of its own day (fx.ts), and every total below reads these.
+  const expHome = new Map(expenses.map((e) => [e.id, convert(book, e.amount, e.currency, fxDate(e))]));
+  const priced = bookings.filter((b) => b.cost != null);
+  const bookHome = new Map(priced.map((b) => [b.id, convert(book, b.cost as number, b.currency, fxDate(b))]));
 
-  const expensesTotal = expenses.reduce((s, e) => s + conv(e.amount, e.currency), 0);
-  const bookingsTotal = bookings.reduce((s, b) => s + (b.cost != null ? conv(b.cost, b.currency) : 0), 0);
-  const grandTotal = expensesTotal + bookingsTotal;
-
+  const all = new HomeTotal();
   const byCategory: Record<string, number> = {};
-  for (const e of expenses) byCategory[e.category] = (byCategory[e.category] || 0) + conv(e.amount, e.currency);
-  for (const b of bookings) {
-    if (!b.cost) continue;
-    const cat = BOOKING_KIND_CAT[b.kind] || "other";
-    byCategory[cat] = (byCategory[cat] || 0) + conv(b.cost, b.currency);
-  }
-
   const byCity: Record<string, number> = {};
-  for (const e of expenses) {
-    const city = (e.leg_id != null && legName.get(e.leg_id)) || "Trip-wide";
-    byCity[city] = (byCity[city] || 0) + conv(e.amount, e.currency);
+  function count(cat: string, legId: number | null, value: number) {
+    byCategory[cat] = (byCategory[cat] || 0) + value;
+    const city = (legId != null && legName.get(legId)) || "Trip-wide";
+    byCity[city] = (byCity[city] || 0) + value;
   }
-  for (const b of bookings) {
-    if (!b.cost) continue;
-    const city = (b.leg_id != null && legName.get(b.leg_id)) || "Trip-wide";
-    byCity[city] = (byCity[city] || 0) + conv(b.cost, b.currency);
+  for (const e of expenses) count(e.category, e.leg_id, all.add(expHome.get(e.id)!, e.amount, e.currency));
+  for (const b of priced) {
+    count(BOOKING_KIND_CAT[b.kind] || "other", b.leg_id, all.add(bookHome.get(b.id)!, b.cost as number, b.currency));
   }
+  const grandTotal = all.value;
+  const approx = approxNote(all, book);
+  const uncounted = uncountedNote(all, book);
 
-  const budgetHome = trip.budget ? toHome(trip.budget, trip.currency || home).value : 0;
+  // A budget is a target, not a purchase, so it is held at today's rate.
+  const budgetHome = trip.budget ? convert(book, trip.budget, trip.currency || home, book.today).value ?? 0 : 0;
   // The ring's identity order is the canonical category order, stable as amounts change,
   // which is what keeps a slice's colour from jumping around between visits. Cities are a
   // second category, so they get ranked neutral bars rather than borrowing the same hues.
@@ -240,22 +226,34 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
     return true;
   }
   const shown = anyFilterActive ? expenses.filter(matchesFilters) : expenses;
-  const shownTotal = shown.reduce((s, e) => s + conv(e.amount, e.currency), 0);
+  /**
+   * "⚠ ¥14,500 not counted" beside a total that had to leave amounts out, because they have no
+   * rate right now. Without it a day of yen reads as ₪0, as if nothing was spent. Null otherwise.
+   */
+  const leftOut = (t: HomeTotal) => ready && t.uncounted.size > 0
+    ? <span className="hint"><TriangleAlert size={12} /> {notCounted(t)} not counted</span>
+    : null;
 
-  type DayGroup = { key: string; date: string | null; items: Expense[]; total: number; byCat: Record<string, number> };
-  const undated: DayGroup = { key: "undated", date: null, items: [], total: 0, byCat: {} };
+  const shownSum = new HomeTotal();
+  for (const e of shown) shownSum.add(expHome.get(e.id)!, e.amount, e.currency);
+  // When nothing converted, the "not counted" part is the whole story: no "₪0" in front of it.
+  const shownMoney = !ready ? "…"
+    : shownSum.counted || !shownSum.uncounted.size ? fmtMoney(shownSum.value, home) : null;
+  const shownLeftOut = leftOut(shownSum);
+
+  type DayGroup = { key: string; date: string | null; items: Expense[]; sum: HomeTotal; byCat: Record<string, number> };
+  const undated: DayGroup = { key: "undated", date: null, items: [], sum: new HomeTotal(), byCat: {} };
   const byDay = new Map<string, DayGroup>();
   // The cards describe what's in them: with a filter on, a day's total and its bar are the
   // total and the mix of the rows you can actually see, and a day with nothing left drops out.
   for (const e of shown) {
     let group = e.date ? byDay.get(e.date) : undated;
     if (!group) {
-      group = { key: e.date as string, date: e.date, items: [], total: 0, byCat: {} };
+      group = { key: e.date as string, date: e.date, items: [], sum: new HomeTotal(), byCat: {} };
       byDay.set(e.date as string, group);
     }
     group.items.push(e);
-    const value = conv(e.amount, e.currency);
-    group.total += value;
+    const value = group.sum.add(expHome.get(e.id)!, e.amount, e.currency);
     // A category the app no longer offers (an old row, an import) still has to land
     // somewhere with a colour — "other" is where the donut puts it too.
     const cat = CAT_RANK.has(e.category) ? e.category : ROLLUP;
@@ -305,7 +303,7 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
   /** One expense: a line in its day's table when closed, the edit form when open. */
   function expenseCard(e: Expense) {
     const open = expanded === e.id;
-    const c = toHome(e.amount, e.currency);
+    const c = expHome.get(e.id)!;
     return (
       <div className="bcard" key={e.id}>
         <button className="bcard-head" onClick={() => setExpanded(open ? null : e.id)}>
@@ -327,9 +325,7 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
                 <CurrencySelect value={e.currency} legs={legs} onChange={(code) => patch(e, { currency: code })} />
               </div>
             </label>
-            {e.currency !== home && (
-              <p className="hint">≈ {c.exact ? fmtMoney(c.value, home) : "rate unavailable"} in {home} at today's rate</p>
-            )}
+            {c.basis.kind !== "same" && <p className="hint">{rowHint(c, e.currency, home)}</p>}
             <div className="two-col">
               <label className="block">Category
                 <select value={e.category} onChange={(ev) => patch(e, { category: ev.target.value })}>
@@ -362,24 +358,26 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
 
   return (
     <div className="pad wide">
-      <h2>Summary <span className="hint">— everything converted to {home} at today's rate</span></h2>
+      <h2>Summary <span className="hint">— in {home}, at each day's exchange rate</span></h2>
       <div className="exp-summary">
         <div className="exp-stat">
-          <div className="exp-num">{fmtMoney(grandTotal, home)}</div>
-          <div className="hint">spent total (incl. bookings){anyInexact ? " — some rates unavailable, raw amounts used" : ""}</div>
+          <div className="exp-num" aria-busy={!ready}>{ready ? fmtMoney(grandTotal, home) : "…"}</div>
+          <div className="hint">{ready ? "spent total (incl. bookings)" : `converting to ${home}…`}</div>
+          {approx && <div className="hint exp-fx-note">{approx}</div>}
+          {uncounted && <div className="alert small icon-line exp-fx-note"><TriangleAlert size={12} /> {uncounted}</div>}
         </div>
         {budgetHome > 0 && (
           <div className="exp-stat grow">
             <div className="budget-bar">
               <div
-                className={`budget-fill ${grandTotal > budgetHome ? "over" : ""}`}
-                style={{ width: `${Math.min(100, (grandTotal / budgetHome) * 100)}%` }}
+                className={`budget-fill ${ready && grandTotal > budgetHome ? "over" : ""}`}
+                style={{ width: `${ready ? Math.min(100, (grandTotal / budgetHome) * 100) : 0}%` }}
               />
             </div>
             <div className="hint">
-              {((grandTotal / budgetHome) * 100).toFixed(0)}% of {fmtMoney(budgetHome, home)} budget
+              {uncounted && "at least "}{ready ? ((grandTotal / budgetHome) * 100).toFixed(0) : "…"}% of {fmtMoney(budgetHome, home)} budget
               {trip.currency !== home && ` (${trip.budget} ${trip.currency})`}
-              {grandTotal > budgetHome && <strong className="over-text"> — {fmtMoney(grandTotal - budgetHome, home)} over!</strong>}
+              {ready && grandTotal > budgetHome && <strong className="over-text"> — {fmtMoney(grandTotal - budgetHome, home)} over!</strong>}
             </div>
           </div>
         )}
@@ -388,14 +386,18 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
       <div className="exp-breakdowns">
         <div className="exp-breakdown">
           <h3>By category</h3>
-          <DonutChart
-            slices={catSlices} centerValue={fmtMoney(grandTotal, home)} centerLabel="total"
-            format={(v) => fmtMoney(v, home)}
-          />
+          {ready ? (
+            <DonutChart
+              slices={catSlices} centerValue={fmtMoney(grandTotal, home)} centerLabel="total"
+              format={(v) => fmtMoney(v, home)}
+            />
+          ) : <p className="hint">Converting to {home}…</p>}
         </div>
         <div className="exp-breakdown">
           <h3>By city</h3>
-          <RankedBars bars={cityBars} label="Spending by city" format={(v) => fmtMoney(v, home)} />
+          {ready
+            ? <RankedBars bars={cityBars} label="Spending by city" format={(v) => fmtMoney(v, home)} />
+            : <p className="hint">Converting to {home}…</p>}
         </div>
       </div>
 
@@ -437,8 +439,9 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
           <div className="row spread">
             <span className="hint" dir="auto">
               {anyFilterActive
-                ? `Showing ${shown.length} of ${expenses.length} · ${fmtMoney(shownTotal, home)}`
-                : `${expenses.length} ${expenses.length === 1 ? "expense" : "expenses"} · ${fmtMoney(shownTotal, home)}`}
+                ? `Showing ${shown.length} of ${expenses.length}`
+                : `${expenses.length} ${expenses.length === 1 ? "expense" : "expenses"}`}
+              {shownMoney && ` · ${shownMoney}`}
             </span>
             <div className="row" style={{ gap: 6 }}>
               <button className="small" onClick={toggleAll} disabled={days.length === 0}>
@@ -454,6 +457,8 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
               </button>
             </div>
           </div>
+          {/* A line of its own: beside the count it would squeeze the buttons on a phone. */}
+          {shownLeftOut && <div>{shownLeftOut}</div>}
 
           {filtersOpen && (
             <div className="filter-bar">
@@ -526,9 +531,14 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
                 <span className="day-exp-date">
                   {g.date ? fmtDayLabel(g.date) : `${g.items.length} ${g.items.length === 1 ? "expense" : "expenses"}`}
                 </span>
-                <span className="day-exp-total">{fmtMoney(g.total, home)}</span>
+                {/* Before the total, so on a narrow card the two drop onto the next line together. */}
+                {leftOut(g.sum)}
+                <span className="day-exp-total">
+                  {!ready ? "…" : g.sum.counted || !g.sum.uncounted.size ? fmtMoney(g.sum.value, home) : "—"}
+                </span>
               </button>
-              <CategoryBar segments={segmentsFor(g)} format={(v) => fmtMoney(v, home)} />
+              {/* Until the rates are in, a bar of just the home-currency rows would show the wrong mix. */}
+              <CategoryBar segments={ready ? segmentsFor(g) : []} format={(v) => fmtMoney(v, home)} />
               {open && <div className="day-exp-rows">{g.items.map(expenseCard)}</div>}
             </section>
           );
@@ -549,7 +559,10 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
       )}
       <p className="hint">
         Pay in any currency — pick it next to the amount (local currencies for this trip's countries are suggested first).
-        The summary converts everything to your home currency ({home}), set in Profile → Money.
+        The summary converts everything to your home currency ({home}), set in Profile → Money, at the
+        exchange rate of the day it was paid: European Central Bank reference rates, so a weekend or bank
+        holiday uses the last business day before it. Today's, upcoming and undated amounts use today's
+        rate, and a booking counts on its check-in or departure date.
       </p>
     </div>
   );

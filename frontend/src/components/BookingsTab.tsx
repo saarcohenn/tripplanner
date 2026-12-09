@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Bus, Car, ChevronDown, ChevronRight, Globe, Hotel, Pin, Plane, Plus, Ship, Sparkles,
   Ticket, TrainFront,
@@ -11,6 +11,7 @@ import CurrencySelect from "./CurrencySelect";
 import DateRangePicker from "./DateRangePicker";
 import { AgodaMark, AirbnbMark, BookingMark, ExpediaMark, GoogleMark, SkyscannerMark } from "./ProviderIcons";
 import { fmtMoney } from "../currencies";
+import { convert, fxDate, HomeTotal, notCounted, rowHint, useRateBook } from "../fx";
 
 const KINDS = ["flight", "stay", "train", "bus", "ferry", "car", "activity", "other"];
 const KIND_ICON: Record<string, typeof Plane> = {
@@ -178,19 +179,10 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
     cost: "", currency: trip.currency || "USD", url: "", notes: "",
   });
   const [expanded, setExpanded] = useState<number | null>(null);
-  const [rates, setRates] = useState<Record<string, number> | null>(null);
 
   const home = homeCurrency || trip.currency || "USD";
-  useEffect(() => {
-    api.get<{ rates: Record<string, number> }>(`/fx/${home}`).then((r) => setRates(r.rates)).catch(() => setRates(null));
-  }, [home]);
-
-  /** Convert an amount to the home currency; null when the rate isn't available. */
-  function toHome(amount: number, currency: string): number | null {
-    if (currency === home) return amount;
-    const rate = rates?.[currency];
-    return rate ? amount / rate : null;
-  }
+  // The same rates and the same rule as Expenses, so a booking's "≈" matches what the summary counts.
+  const book = useRateBook(home, detail);
 
   async function add() {
     if (!form.title) return;
@@ -217,8 +209,14 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
   }
 
   const legName = new Map(legs.map((l) => [l.id, l.city]));
-  const totalHome = bookings.reduce((s, b) => s + (b.cost != null ? toHome(b.cost, b.currency) ?? 0 : 0), 0);
-  const anyUnconverted = bookings.some((b) => b.cost != null && toHome(b.cost, b.currency) == null);
+  const priced = bookings.filter((b) => b.cost != null);
+  const conv = new Map(priced.map((b) => [b.id, convert(book, b.cost as number, b.currency, fxDate(b))]));
+  const total = new HomeTotal();
+  for (const b of priced) total.add(conv.get(b.id)!, b.cost as number, b.currency);
+  const totalHome = total.value;
+  // Before the first answer, only the home-currency costs would add up: a wrong total, and every
+  // other booking would be listed as having no rate. Say it's on its way instead.
+  const anyUnconverted = book.ready && total.uncounted.size > 0;
 
   return (
     <div className="pad wide">
@@ -255,7 +253,10 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
 
       <h2>
         Bookings
-        {totalHome > 0 && <span className="hint"> — total ≈ {fmtMoney(totalHome, home)}{anyUnconverted ? " (some rates unavailable)" : ""}</span>}
+        {!book.ready && priced.length > 0 && <span className="hint" aria-busy="true"> — total ≈ …</span>}
+        {book.ready && totalHome > 0 && <span className="hint"> — total ≈ {fmtMoney(totalHome, home)}{anyUnconverted ? ` (not counting ${notCounted(total)}: no rate)` : ""}</span>}
+        {/* Nothing converted: still say what's left out, rather than nothing at all. */}
+        {book.ready && totalHome <= 0 && anyUnconverted && <span className="hint"> — {notCounted(total)} not counted: no rate</span>}
       </h2>
       {/* Title leads, so the narrow-width grid fills as "title across the top, then the
           pairs that belong together" without auto-placement leaving holes. */}
@@ -280,7 +281,7 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
 
       {bookings.map((b) => {
         const open = expanded === b.id;
-        const converted = b.cost != null ? toHome(b.cost, b.currency) : null;
+        const converted = conv.get(b.id);
         return (
           <div className="bcard" key={b.id}>
             <button className="bcard-head" onClick={() => setExpanded(open ? null : b.id)}>
@@ -331,9 +332,7 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
                     </div>
                   </label>
                 </div>
-                {b.cost != null && b.currency !== home && (
-                  <p className="hint">≈ {converted != null ? fmtMoney(converted, home) : "rate unavailable"} in {home} at today's rate</p>
-                )}
+                {converted && converted.basis.kind !== "same" && <p className="hint">{rowHint(converted, b.currency, home)}</p>}
                 <div className="row wrap">
                   <label className="block">URL
                     <input placeholder="https://…" defaultValue={b.url} onBlur={(e) => e.target.value !== b.url && patch(b, { url: e.target.value })} />

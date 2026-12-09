@@ -139,6 +139,20 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT
 );
 
+-- Exchange rates for past days, one row per base currency and calendar day (see fx.ts). rate_date
+-- is the business day the rates come from: a Saturday resolves to Friday's fixing. A published
+-- fixing never changes, so final rows are kept for good; a day whose own fixing wasn't out yet when
+-- it was fetched is stored with final = 0 and asked for again after an hour.
+CREATE TABLE IF NOT EXISTS fx_history (
+  base TEXT NOT NULL,
+  date TEXT NOT NULL,                             -- YYYY-MM-DD, as asked for
+  rate_date TEXT NOT NULL,                        -- the fixing used: date itself or the last one before it
+  rates_json TEXT NOT NULL,                       -- {"JPY": 40.1, ...}: units of each currency per 1 base
+  final INTEGER NOT NULL DEFAULT 1,
+  fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (base, date)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS llm_usage (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts TEXT NOT NULL DEFAULT (datetime('now')),

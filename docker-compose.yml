@@ -12,6 +12,10 @@ services:
       # Put the real value in a .env file next to this compose file (gitignored) —
       # the Settings UI is the alternative, and a key saved there wins over this.
       - GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY:-}
+      # Optional: other exchange-rate sources, e.g. your own Frankfurter instance
+      # (README → Exchange rates). Unset or empty means the defaults.
+      # - FX_HISTORY_URL=${FX_HISTORY_URL:-}
+      # - FX_LATEST_URL=${FX_LATEST_URL:-}
     volumes:
       - tripplanner-data:/app/data
     restart: unless-stopped

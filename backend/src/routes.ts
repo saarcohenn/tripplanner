@@ -11,6 +11,7 @@ import {
 import { requireUser, requireAdmin, safeUser, hashPassword, parseSidCookie } from "./auth.js";
 import { assertTripAccess, assertTripWrite, ensurePersonalRoom, roomIdsForUser } from "./rooms.js";
 import { fetchSharedList } from "./gmapsList.js";
+import { getHistory, getLatest, isIsoDate, MAX_DATES, MAX_SYMBOLS } from "./fx.js";
 import { sanitizeProposal, searchQueries, type Candidate } from "./dayChat.js";
 
 export const api = Router();
@@ -1371,25 +1372,43 @@ api.post(`/trips/:id/places/import`, wrap((req, res) => {
   res.json({ imported: items.length });
 }));
 
-// ---------- FX rates (free ECB-style feed, cached 12h in the settings table) ----------
+// ---------- FX rates (fx.ts: day rates from the ECB via Frankfurter, today's from open.er-api) ----------
+/**
+ * GET /fx/ILS → today's rates, { base, rates, cached? }; 502 when they can't be had (unchanged).
+ * GET /fx/ILS?dates=2026-12-05,2026-12-06&symbols=JPY,KRW → also each date's rates, and never fails
+ *   as a whole: { base, rates | null, latest: { status, as_of },
+ *   history: { status, days, missing, too_old } }. `too_old` lists the missing dates more than ten
+ *   years back, which are never fetched. A day in `days` is { rate_date, rates }, plus
+ *   provisional: true while its own fixing may still be published. One call covers a whole trip;
+ *   the Expenses and Bookings tabs make exactly one. Upstream requests count against this
+ *   account's per-minute budget.
+ */
 api.get("/fx/:base", wrap(async (req, res) => {
   const base = String(req.params.base).toUpperCase();
   if (!/^[A-Z]{3}$/.test(base)) throw Object.assign(new Error("base must be a 3-letter currency code"), { status: 400 });
-  const cacheKey = `fx_${base}`;
-  const cached = getSetting(cacheKey);
-  if (cached) {
-    try {
-      const c = JSON.parse(cached);
-      if (Date.now() - c.ts < 12 * 3600 * 1000) return res.json({ base, rates: c.rates, cached: true });
-    } catch { /* refetch */ }
+  if (req.query.dates === undefined) {
+    const latest = await getLatest(base);
+    return res.json({ base, rates: latest.rates, ...(latest.cached ? { cached: true } : {}) });
   }
-  const r = await fetch(`https://open.er-api.com/v6/latest/${base}`);
-  const data: any = await r.json().catch(() => ({}));
-  if (data.result !== "success" || !data.rates) {
-    throw Object.assign(new Error(`FX rates unavailable (${r.status})`), { status: 502 });
+  const list = (v: unknown) => String(v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const dates = list(req.query.dates);
+  const symbols = list(req.query.symbols).map((s) => s.toUpperCase());
+  if (dates.length > MAX_DATES || !dates.every(isIsoDate)) {
+    throw Object.assign(new Error(`dates must be at most ${MAX_DATES} YYYY-MM-DD dates`), { status: 400 });
   }
-  setSetting(cacheKey, JSON.stringify({ ts: Date.now(), rates: data.rates }));
-  res.json({ base, rates: data.rates });
+  if (symbols.length > MAX_SYMBOLS || !symbols.every((s) => /^[A-Z]{3}$/.test(s))) {
+    throw Object.assign(new Error(`symbols must be at most ${MAX_SYMBOLS} 3-letter codes`), { status: 400 });
+  }
+  const [latest, history] = await Promise.all([
+    getLatest(base).catch(() => null),
+    getHistory(base, dates, symbols.length ? symbols : null, String(req.user.id)),
+  ]);
+  res.json({
+    base,
+    rates: latest?.rates ?? null,
+    latest: { status: latest ? "ok" : "unavailable", as_of: latest?.as_of ?? null },
+    history,
+  });
 }));
 
 // ---------- settings (admin-only: global config) ----------
