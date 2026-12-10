@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft, Bell, CalendarDays, CloudOff, Compass, Ellipsis, Hourglass, House, LogOut, MapPin, Moon, Plus, Sun,
   Trash2, TriangleAlert, Wallet, X,
@@ -49,17 +49,41 @@ if (navigator.onLine !== false || startTab === "Plan") preloadPage(startTab === 
 // The trip on screen survives a reload and a relaunch: a page whose code a deploy renamed reloads
 // the app once (lazyPage.tsx), so does the notice's Reload button, and an offline launch reopens
 // the trip whose copy the service worker kept (the one that was open). The hash keeps only the
-// page. Stored as "<user id>:<trip id>" and forgotten with the copy, so another account signing
-// in on this phone starts on its own newest trip.
+// page. Stored as "<user id>:<trip id>" twice: for this tab (sessionStorage), so a reload reopens
+// its own trip even after another tab or window opened a different one, and for a launch or a
+// new tab (localStorage). Both are forgotten with the copy, so another account signing in on this
+// phone starts on its own newest trip.
 const TRIP_KEY = "tripId";
-function savedTripId(userId: number | undefined): number | null {
-  try {
-    const [owner, trip] = (localStorage.getItem(TRIP_KEY) || "").split(":").map(Number);
-    return userId != null && owner === userId && trip ? trip : null;
-  } catch { return null; }
+const TRIP_STORES = ["sessionStorage", "localStorage"] as const;
+/** This user's remembered trips: this tab's first, then the one a launch opens. */
+function savedTrips(userId: number | undefined): number[] {
+  const out: number[] = [];
+  for (const store of TRIP_STORES) {
+    try {
+      const [owner, trip] = (window[store].getItem(TRIP_KEY) || "").split(":").map(Number);
+      if (userId != null && owner === userId && trip) out.push(trip);
+    } catch { /* storage blocked */ }
+  }
+  return out;
 }
-function forgetTrip() {
-  try { localStorage.removeItem(TRIP_KEY); } catch { /* storage blocked */ }
+function rememberTrip(userId: number, tripId: number) {
+  for (const store of TRIP_STORES) {
+    try { window[store].setItem(TRIP_KEY, `${userId}:${tripId}`); } catch { /* storage blocked */ }
+  }
+}
+/** Forgets the remembered trip in both places, or only where `drop` says so. */
+function forgetTrip(drop: (owner: number, trip: number) => boolean = () => true) {
+  for (const store of TRIP_STORES) {
+    try {
+      const [owner, trip] = (window[store].getItem(TRIP_KEY) || "").split(":").map(Number);
+      if (drop(owner, trip)) window[store].removeItem(TRIP_KEY);
+    } catch { /* storage blocked */ }
+  }
+}
+
+/** Whether two answers for who is signed in say the same thing (every read parses a new object). */
+function sameUser(a: User | null, b: User): boolean {
+  return !!a && Object.keys({ ...a, ...b }).every((k) => a[k as keyof User] === b[k as keyof User]);
 }
 
 /**
@@ -114,9 +138,12 @@ export default function App() {
   // Remembered once the trip is on screen, not when it's picked: a trip picked offline that has no
   // copy would otherwise be what every later offline launch opened, instead of the one that's kept.
   useEffect(() => {
-    if (openTripId == null || userId == null) return;
-    try { localStorage.setItem(TRIP_KEY, `${userId}:${openTripId}`); } catch { /* storage blocked */ }
+    if (openTripId != null && userId != null) rememberTrip(userId, openTripId);
   }, [openTripId, userId]);
+  // The trip picked now, for dropping the reply to a read of one picked before it: a slow read (a
+  // catch-up's, on a weak signal) used to put the previous trip back on screen, editable.
+  const pickedRef = useRef<number | null>(null);
+  useLayoutEffect(() => { pickedRef.current = selectedId; }, [selectedId]);
   // Tab is deep-linkable via the URL hash (e.g. /#Plan) and kept in sync for reload/PWA re-entry
   const [tab, setTab] = useState<Tab>(() => {
     const h = decodeURIComponent(window.location.hash.slice(1));
@@ -172,8 +199,8 @@ export default function App() {
     const { data: t, savedAt } = await api.read<Trip[]>("/trips", { ...opts, shows: "list" });
     setTrips(t);
     // Back on the trip from before a reload or relaunch if it's still listed, else the newest.
-    const saved = savedTripId(userId);
-    setSelectedId((cur) => cur ?? (t.some((x) => x.id === saved) ? saved : (t[0]?.id ?? null)));
+    const saved = savedTrips(userId).find((id) => t.some((x) => x.id === id));
+    setSelectedId((cur) => cur ?? saved ?? t[0]?.id ?? null);
     return savedAt == null;
   }, [userId]);
 
@@ -182,12 +209,16 @@ export default function App() {
   const [unkeptTrip, setUnkeptTrip] = useState<number | null>(null);
   const loadDetail = useCallback(async (opts?: ReadOpts) => {
     if (selectedId == null) { setDetail(null); return true; }
+    // Another trip was picked while this read was out: its answer is old news, never shown.
+    const dropped = () => pickedRef.current !== selectedId;
     try {
       const { data, savedAt } = await api.read<TripDetail>(`/trips/${selectedId}`, { ...opts, shows: "trip" });
+      if (dropped()) return false;
       setDetail(data);
       setUnkeptTrip(null);
       return savedAt == null;
     } catch (e) {
+      if (dropped()) return false;
       // Never another trip's details under this one's name (one switched to offline, not kept).
       setDetail((d) => (d && d.trip.id !== selectedId ? null : d));
       if (e instanceof OfflineError) {
@@ -200,14 +231,16 @@ export default function App() {
       // answer, so catching up isn't left waiting on it. Off the screen and out of the next launch;
       // the live trip list decides what opens instead, never this trip again.
       setDetail(null);
-      if (savedTripId(userId) === selectedId) forgetTrip();
+      forgetTrip((_, trip) => trip === selectedId);
       setError("That trip was deleted or is no longer shared with you.");
       setSelectedId(null);
       await loadTrips().catch(() => {});
       setSelectedId((cur) => (cur === selectedId ? null : cur));
       return true;
     }
-  }, [selectedId, userId, loadTrips]);
+  }, [selectedId, loadTrips]);
+  const latestLoadDetail = useRef(loadDetail);
+  useLayoutEffect(() => { latestLoadDetail.current = loadDetail; }, [loadDetail]);
 
   const loadAppConfig = useCallback(async () => {
     setAppConfig(await api.get<AppConfig>("/app-config"));
@@ -294,8 +327,9 @@ export default function App() {
   }, []);
 
   // Who is signed in. Offline, the service worker answers from its copy (which keeps only who you
-  // are), so the installed app opens on the trip instead of the login screen. With no copy, it's
-  // the login screen, and catching up checks again once the connection is back.
+  // are), so the installed app opens on the trip instead of the login screen. That user is on screen
+  // only while the app is read-only, where Profile doesn't open, until catching up reads the real
+  // one. With no copy, it's the login screen, and catching up checks again once the connection is back.
   const checkSession = useCallback(async () => {
     try {
       const bootstrap = await api.get<{ needsSetup: boolean }>("/auth/bootstrap-status", { boot: true });
@@ -303,7 +337,8 @@ export default function App() {
       const me = await api.get<{ user: User | null }>("/auth/me", { boot: true });
       bootFailedOffline.current = false;
       if (!me.user) return void signedOut();
-      if (savedTripId(me.user.id) == null) forgetTrip(); // kept by another account
+      const id = me.user.id;
+      forgetTrip((owner) => owner !== id); // kept by another account
       setCurrentUser(me.user);
       setAuthState("ready");
     } catch (e) {
@@ -339,8 +374,14 @@ export default function App() {
           api.read<{ user: User | null }>("/auth/me"), loadTrips(), loadDetail(),
         ]);
         if (!me.data.user) return void (await signedOut()); // the session ended while away
-        setCurrentUser(me.data.user); // the copy kept only who you are
-        if (me.savedAt == null && tripsLive && tripLive) setCaughtUp((n) => n + 1);
+        // Who is signed in comes only from a live answer: the copy keeps none of the LLM settings,
+        // and an open Profile would show its blanks and save them over the real ones. And only
+        // when it changed: every read is a new object, and Profile refills its form from a new user.
+        const live = me.savedAt == null ? me.data.user : null;
+        if (live) setCurrentUser((cur) => (sameUser(cur, live) ? cur : live));
+        // Another trip was picked while this ran, so that read was dropped: read the one on screen.
+        const openLive = pickedRef.current === selectedId ? tripLive : await latestLoadDetail.current();
+        if (live && tripsLive && openLive) setCaughtUp((n) => n + 1);
         loadNotifications().catch(() => {});
       } else if (authState === "loggedOut" && bootFailedOffline.current) {
         await checkSession();
@@ -349,7 +390,7 @@ export default function App() {
       .finally(() => { catching.current = null; });
     catching.current = run;
     return run;
-  }, [authState, loadTrips, loadDetail, loadNotifications, signedOut, checkSession]);
+  }, [authState, selectedId, loadTrips, loadDetail, loadNotifications, signedOut, checkSession]);
 
   // Every way back from offline catches up, not only Retry: an answer from the server (the probe,
   // or any request) clears `offline`, and this notices.
@@ -488,7 +529,8 @@ export default function App() {
 
   // A trip picked offline that has no copy: named, with the way back to the one that is kept.
   const unkept = unkeptTrip != null && unkeptTrip === selectedId;
-  const keptTrip = unkept ? trips.find((t) => t.id === savedTripId(userId) && t.id !== selectedId) : undefined;
+  const keptId = unkept ? savedTrips(userId).find((id) => id !== selectedId && trips.some((t) => t.id === id)) : undefined;
+  const keptTrip = trips.find((t) => t.id === keptId);
 
   return (
     <div className="app">

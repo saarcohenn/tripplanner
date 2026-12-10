@@ -46,6 +46,32 @@ function mapStartsOpen(): boolean {
 // offline: the map can't draw without the network, so Plan says that instead (the day card).
 if (navigator.onLine !== false && mapStartsOpen()) DayMap.preload().catch(() => {});
 
+/**
+ * The day map's code didn't arrive: the signal dropped as it was opened, or a deploy replaced the
+ * file. Shown with a connection, it tries again by itself, once, and on a tap. Nothing else would:
+ * a failed download stays failed until asked again (lazyPage.tsx), and the map never reloads the
+ * app, where an edit may be unsaved.
+ */
+function MapNotLoaded({ onLoaded }: { onLoaded: () => void }) {
+  const [trying, setTrying] = useState(false);
+  const retry = useCallback(() => {
+    setTrying(true);
+    DayMap.preload().then(onLoaded, () => setTrying(false));
+  }, [onLoaded]);
+  useEffect(() => { if (!looksOffline()) retry(); }, [retry]);
+  if (looksOffline()) {
+    return <div className="day-map empty"><p className="hint icon-line"><MapPinOff size={14} /> The map needs a connection.</p></div>;
+  }
+  return (
+    <div className="day-map empty">
+      <p className="hint icon-line">
+        <MapPinOff size={14} /> The map didn't load. If TripPlanner was just updated, reloading the app gets it.
+      </p>
+      <div className="row"><button onClick={retry} disabled={trying}>{trying ? "Trying…" : "Try again"}</button></div>
+    </div>
+  );
+}
+
 const KIND_ICON: Record<string, typeof MapPin> = {
   visit: MapPin, meal: UtensilsCrossed, transit: TrainFront, rest: BedDouble,
   checkin: Hotel, checkout: Luggage, flight: Plane, other: CircleDot,
@@ -204,6 +230,8 @@ export default function PlanTab({
     try { localStorage.setItem("planMap", next ? "open" : "closed"); } catch { /* private mode */ }
     return next;
   });
+  const [mapLoads, setMapLoads] = useState(0);
+  const mapLoaded = useCallback(() => setMapLoads((n) => n + 1), []);
   const [needKey, setNeedKey] = useState(false);
   const clock = useMinuteClock();
   const [surveyOpen, setSurveyOpen] = useState(false);
@@ -843,14 +871,9 @@ export default function PlanTab({
               </div>
             ) : (
               // A map that can't load (offline, say) costs the map, not the day's plan. While its
-              // code downloads, an empty box the map's size holds the rows below in place.
-              <ErrorBoundary fallback={() => (
-                <div className="day-map empty">
-                  <p className="hint icon-line">
-                    <MapPinOff size={14} /> {looksOffline() ? "The map needs a connection." : "The map didn't load. Reload the app to try again."}
-                  </p>
-                </div>
-              )}>
+              // code downloads, an empty box the map's size holds the rows below in place. Once
+              // it has loaded after all, the boundary starts over (its key).
+              <ErrorBoundary key={mapLoads} fallback={() => <MapNotLoaded onLoaded={mapLoaded} />}>
                 <Suspense fallback={<div className="day-map" aria-busy="true" />}>
                   <DayMap
                     stops={stops} gmapsKey={gmapsKey} theme={theme} fitKey={day.date}

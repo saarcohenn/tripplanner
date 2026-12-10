@@ -1387,7 +1387,7 @@ api.get("/fx/:base", wrap(async (req, res) => {
   const base = String(req.params.base).toUpperCase();
   if (!/^[A-Z]{3}$/.test(base)) throw Object.assign(new Error("base must be a 3-letter currency code"), { status: 400 });
   if (req.query.dates === undefined) {
-    const latest = await getLatest(base);
+    const latest = await getLatest(base, String(req.user.id));
     return res.json({ base, rates: latest.rates, ...(latest.cached ? { cached: true } : {}) });
   }
   const list = (v: unknown) => String(v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -1400,7 +1400,7 @@ api.get("/fx/:base", wrap(async (req, res) => {
     throw Object.assign(new Error(`symbols must be at most ${MAX_SYMBOLS} 3-letter codes`), { status: 400 });
   }
   const [latest, history] = await Promise.all([
-    getLatest(base).catch(() => null),
+    getLatest(base, String(req.user.id)).catch(() => null),
     getHistory(base, dates, symbols.length ? symbols : null, String(req.user.id)),
   ]);
   res.json({

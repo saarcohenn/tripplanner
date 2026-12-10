@@ -1,8 +1,32 @@
 import { useEffect, useState } from "react";
 import { LogOut } from "lucide-react";
 import { api } from "../api";
+import { connection, readOnly, useConnection } from "../connection";
 import type { LlmDefaults, LlmUsage, ProviderPlan, User } from "../types";
 import CurrencySelect from "./CurrencySelect";
+
+/** What the form shows for a user's saved settings. */
+function formOf(u: User) {
+  return {
+    provider: u.llm_provider || "anthropic",
+    apiKey: u.llm_api_key || "",
+    model: u.llm_model || "",
+    autoReplan: u.auto_replan === "1",
+    priceIn: u.llm_price_in || "",
+    priceOut: u.llm_price_out || "",
+    monthlyBudget: u.llm_monthly_budget || "",
+    homeCurrency: u.home_currency || "USD",
+    planSystemPrompt: u.plan_system_prompt || "",
+    displayName: u.display_name || "",
+  };
+}
+
+/**
+ * Whether `u` carries the LLM settings at all. The copy of who you are kept for the road (sw.js)
+ * has none, and the key only as "saved:…": filled from it, the form shows defaults and blanks,
+ * and Save would write them over the real settings.
+ */
+const hasSettings = (u: User) => "llm_provider" in u;
 
 const PROVIDERS = [
   { id: "anthropic", label: "Anthropic (Claude)" },
@@ -165,41 +189,58 @@ export default function ProfileTab({ currentUser, onUserUpdate, logout }: {
   onUserUpdate: (user: User) => void;
   logout: () => Promise<void>;
 }) {
+  const ro = readOnly(useConnection());
   const [defaults, setDefaults] = useState<LlmDefaults | null>(null);
-  const [provider, setProvider] = useState("anthropic");
-  const [apiKey, setApiKey] = useState("");
-  const [model, setModel] = useState("");
-  const [autoReplan, setAutoReplan] = useState(false);
-  const [homeCurrency, setHomeCurrency] = useState("USD");
+  const [initial] = useState(() => formOf(currentUser));
+  const [provider, setProvider] = useState(initial.provider);
+  const [apiKey, setApiKey] = useState(initial.apiKey);
+  const [model, setModel] = useState(initial.model);
+  const [autoReplan, setAutoReplan] = useState(initial.autoReplan);
+  const [homeCurrency, setHomeCurrency] = useState(initial.homeCurrency);
   const [status, setStatus] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [modelList, setModelList] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [manualModel, setManualModel] = useState(false);
   const [usage, setUsage] = useState<LlmUsage | null>(null);
-  const [priceIn, setPriceIn] = useState("");
-  const [priceOut, setPriceOut] = useState("");
-  const [monthlyBudget, setMonthlyBudget] = useState("");
-  const [planSystemPrompt, setPlanSystemPrompt] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  const [priceIn, setPriceIn] = useState(initial.priceIn);
+  const [priceOut, setPriceOut] = useState(initial.priceOut);
+  const [monthlyBudget, setMonthlyBudget] = useState(initial.monthlyBudget);
+  const [planSystemPrompt, setPlanSystemPrompt] = useState(initial.planSystemPrompt);
+  const [displayName, setDisplayName] = useState(initial.displayName);
 
   useEffect(() => {
     api.get<LlmDefaults>("/llm/defaults").then(setDefaults).catch(() => {});
     api.get<LlmUsage>("/llm/usage").then(setUsage).catch(() => {});
   }, []);
 
-  useEffect(() => {
-    setProvider(currentUser.llm_provider || "anthropic");
-    setApiKey(currentUser.llm_api_key || "");
-    setModel(currentUser.llm_model || "");
-    setAutoReplan(currentUser.auto_replan === "1");
-    setPriceIn(currentUser.llm_price_in || "");
-    setPriceOut(currentUser.llm_price_out || "");
-    setMonthlyBudget(currentUser.llm_monthly_budget || "");
-    setHomeCurrency(currentUser.home_currency || "USD");
-    setPlanSystemPrompt(currentUser.plan_system_prompt || "");
-    setDisplayName(currentUser.display_name || "");
-  }, [currentUser]);
+  function fill(u: User) {
+    const f = formOf(u);
+    setProvider(f.provider);
+    setApiKey(f.apiKey);
+    setModel(f.model);
+    setAutoReplan(f.autoReplan);
+    setPriceIn(f.priceIn);
+    setPriceOut(f.priceOut);
+    setMonthlyBudget(f.monthlyBudget);
+    setHomeCurrency(f.homeCurrency);
+    setPlanSystemPrompt(f.planSystemPrompt);
+    setDisplayName(f.displayName);
+  }
+  // The saved settings the form was last filled from. Another user object refills it only for
+  // another account, or with changed values while nothing has been typed since, and never from
+  // the copy: catching up after a dropped signal re-reads who you are, and used to throw away
+  // whatever was typed here.
+  const [seed, setSeed] = useState(currentUser);
+  if (currentUser !== seed && hasSettings(currentUser)) {
+    const shown = { provider, apiKey, model, autoReplan, priceIn, priceOut, monthlyBudget, homeCurrency, planSystemPrompt, displayName };
+    const untouched = Object.entries(formOf(seed)).every(([k, v]) => shown[k as keyof typeof shown] === v);
+    if (currentUser.id !== seed.id || !hasSettings(seed) || untouched) fill(currentUser);
+    setSeed(currentUser);
+  }
+  // Nothing is saved while the app is read-only (offline, or still replacing the copy), nor from
+  // a form that never had the real settings in it: the offline notice says why.
+  const refused = () => readOnly(connection.get()) || !hasSettings(seed);
 
   async function loadModels() {
     setLoadingModels(true);
@@ -236,12 +277,16 @@ export default function ProfileTab({ currentUser, onUserUpdate, logout }: {
       plan_system_prompt: planSystemPrompt,
     });
     onUserUpdate(r.user);
+    // The form now shows what was saved: the key as stored, the default model if none was picked.
+    setSeed(r.user);
+    fill(r.user);
     setStatus("Saved.");
   }
 
   // Save is the one button that writes everything on this page, so a rejected name (blank, too
   // long, already taken) has to surface rather than becoming an unhandled rejection.
   async function saveAll() {
+    if (refused()) return connection.blocked();
     setStatus(null);
     try {
       await save();
@@ -251,6 +296,7 @@ export default function ProfileTab({ currentUser, onUserUpdate, logout }: {
   }
 
   async function test() {
+    if (refused()) return connection.blocked();
     setTesting(true);
     setStatus(null);
     try {
@@ -358,8 +404,9 @@ export default function ProfileTab({ currentUser, onUserUpdate, logout }: {
       />
 
       <div className="row">
-        <button className="primary" onClick={saveAll}>Save</button>
-        <button onClick={test} disabled={testing}>{testing ? "Testing…" : "Test LLM connection"}</button>
+        <button className={`primary${ro ? " unavailable" : ""}`} aria-disabled={ro || undefined} onClick={saveAll}>Save</button>
+        <button className={ro ? "unavailable" : undefined} aria-disabled={ro || undefined} onClick={test}
+          disabled={testing}>{testing ? "Testing…" : "Test LLM connection"}</button>
       </div>
       {status && <p dir="auto">{status}</p>}
     </div>

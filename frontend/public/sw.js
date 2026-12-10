@@ -171,7 +171,7 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
 
   if (req.mode === "navigate") {
-    event.respondWith(openPage(event));
+    event.respondWith(openPage(event, isAppPage(path)));
     return;
   }
 
@@ -194,26 +194,46 @@ self.addEventListener("fetch", (event) => {
 });
 
 /**
- * Network-first for the app shell so new deployments show up; the cached page when offline, when a
- * gateway answers for a server that is restarting (its error page isn't the app), or when the
+ * One of the app's own pages: a path outside /api with no file extension, which TripPlanner always
+ * answers with its HTML (backend/src/index.ts). A file (an image, the manifest) isn't one.
+ */
+function isAppPage(path) {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return path !== "/api" && !path.startsWith("/api/") && name.lastIndexOf(".") <= 0;
+}
+
+/**
+ * Whether a page load's answer goes to the screen as it is: the app's HTML, or a redirect, a
+ * request to sign in or a refusal, which the cached page must never hide: an auth proxy's sign-in
+ * (oauth2-proxy sends its page as a 403), a firewall's block page, the browser's credential prompt.
+ * Anything else on one of the app's pages is something in between answering for TripPlanner: a
+ * proxy's error page, whatever its status or type (Traefik's plain-text 404 while a container is
+ * recreated, a tunnel's 530, any 5xx).
+ */
+const shownAsIs = (res) =>
+  (res.ok && isHtml(res)) || res.type === "opaqueredirect" || [401, 403, 407].includes(res.status);
+
+/**
+ * Network-first for the app shell so new deployments show up; for the app's own pages, the cached
+ * page when offline, when a proxy's error page answers in TripPlanner's place (shownAsIs), or when the
  * network hasn't answered within the time start-up reads wait (BOOT_WAIT_MS): on one bar, or on
  * Wi-Fi that connects and carries nothing, the page request alone used to leave a blank screen for
- * as long as it took, or for good. /?reset always waits for the network: it is the way out of a
- * broken cached page.
+ * as long as it took, or for good. A file gets whatever the network answers. /?reset always waits
+ * for the network: it is the way out of a broken cached page.
  */
-async function openPage(event) {
+async function openPage(event, appPage) {
   let kept;
   const network = fetch(event.request).then((res) => {
     // The page goes to the screen at once; it becomes the offline page only once its files are in.
-    if (res.ok && isHtml(res) && !res.redirected) kept = keepPage(res.clone());
+    if (appPage && res.ok && isHtml(res) && !res.redirected) kept = keepPage(res.clone());
     return res;
   });
   // Kept even when it lands after the cached page went to the screen: the next launch opens it.
   event.waitUntil(network.then(() => kept, () => {}));
-  const cached = await cachedPage();
+  const cached = appPage ? await cachedPage() : undefined;
   const reset = new URL(event.request.url).searchParams.has("reset");
   const res = await settle(network, cached && !reset ? BOOT_WAIT_MS : Infinity);
-  if (res && !(cached && (res.status === 502 || res.status === 503 || res.status === 504))) return res;
+  if (res && (!cached || shownAsIs(res))) return res;
   if (cached) weakUntil = Date.now() + 30_000; // and the start-up reads that follow use the copy at once
   return cached || res || Response.error();
 }
@@ -263,10 +283,26 @@ async function sessionChange(req) {
 async function networkFirst(event, key) {
   const gen = generation;
   const sent = Date.now();
+  // A copy that is the server's answer as it was (all but /auth/me's, which is redacted) is asked
+  // about by its ETag: unchanged, the server sends a 304 with no body, and the page gets the copy's
+  // as a live answer. The browser keeps no API answer to ask with (no-store), so every launch used
+  // to download the whole trip again, seconds on one bar.
+  const held = key === "/api/auth/me" ? null : await caches.match(key, { cacheName: DATA }).catch(() => null);
+  const etag = held?.headers.get("x-tp-etag");
+  let req = event.request;
+  if (etag) {
+    const headers = new Headers(req.headers);
+    headers.set("if-none-match", etag);
+    // Otherwise the browser marks this no-store read "no-cache", a reload past every cache, which
+    // Express answers in full however unchanged; "max-age=0" still gets past any cache in between.
+    headers.set("cache-control", "max-age=0");
+    req = new Request(req, { headers });
+  }
   // Past the browser's HTTP cache, which never keeps an API answer anyway: there (in Chrome at
   // least) a second read of the same URL waits for the first one's answer before it even sets out,
   // so a refresh right after an app start served from the copy would sit through both on one bar.
-  const network = fetch(event.request, { cache: "no-store" }).then((res) => keep(key, res, gen, sent));
+  const network = fetch(req, { cache: "no-store" })
+    .then((res) => (etag && res.status === 304 ? unchanged(key, held, gen, sent) : keep(key, res, gen, sent)));
   event.waitUntil(network.then(() => {}, () => {})); // a late answer still refreshes the copy
 
   const boot = event.request.headers.has("x-tp-boot");
@@ -301,6 +337,34 @@ async function keep(key, res, gen, sent) {
   return res;
 }
 
+/** The server said the copy is still its answer (a 304): stamped afresh, and the page's live answer. */
+async function unchanged(key, held, gen, sent) {
+  const body = await held.text();
+  const etag = held.headers.get("x-tp-etag");
+  await exclusive(async () => {
+    if (gen !== generation) return; // a wipe happened while this was in flight
+    const cache = await caches.open(DATA);
+    const now = await cache.match(key);
+    if (now?.headers.get("x-tp-etag") !== etag || newer(now, sent)) return;
+    await cache.put(key, stamped(body, sent, etag));
+    if (key === "/api/trips") await dropUnlisted(cache, body, sent); // the same list, as of now
+  }).catch(() => { /* not stamped: the copy stays as it was */ });
+  return new Response(body, { headers: { "content-type": "application/json; charset=utf-8", etag } });
+}
+
+/** A copy as stored: when its read set out (so the notice never makes it look newer than it is),
+ *  and the server's ETag when the body is the server's own. */
+function stamped(body, sent, etag) {
+  return new Response(body, {
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "x-tp-copy": "1",
+      "x-tp-saved-at": new Date(sent).toISOString(),
+      ...(etag ? { "x-tp-etag": etag } : {}),
+    },
+  });
+}
+
 /** When a stored copy's read set out (x-tp-saved-at), or 0. */
 const savedAt = (res) => (res && Date.parse(res.headers.get("x-tp-saved-at") || "")) || 0;
 /**
@@ -319,12 +383,15 @@ async function store(key, res, gen, sent) {
       if (gen !== generation || !(await caches.has(DATA))) return;
       const cache = await caches.open(DATA);
       if (!newer(await cache.match(key), sent)) await cache.delete(key);
+      if (/^\/api\/trips\/\d+$/.test(key)) await dropUnlistedInsights(cache, sent);
     });
   }
   if (!res.ok) return; // any other error from our server: shown as before, never stored
 
   let body = await res.clone().text();
+  let etag = res.headers.get("etag");
   if (key === "/api/auth/me") {
+    etag = null; // what is stored isn't the server's answer: never asked about by its ETag
     const me = JSON.parse(body).user;
     if (!me) return wipeData(); // signed out
     const kept = await caches.match(key, { cacheName: DATA }).then((r) => r?.json()).catch(() => null);
@@ -337,24 +404,41 @@ async function store(key, res, gen, sent) {
     if (gen !== generation) return; // a wipe happened while this was in flight
     const cache = await caches.open(DATA);
     if (newer(await cache.match(key), sent)) return;
-    // Stamped with when the read set out, so the notice never makes the copy look newer than it is.
-    await cache.put(key, new Response(body, {
-      headers: {
-        "content-type": "application/json; charset=utf-8",
-        "x-tp-copy": "1",
-        "x-tp-saved-at": new Date(sent).toISOString(),
-      },
-    }));
-    if (key === "/api/trips") {
-      // Trips no longer in your list (deleted, or no longer shared with you) leave the copy too,
-      // unless kept by a read sent after this list's.
-      const ids = new Set(JSON.parse(body).map((t) => String(t.id)));
-      for (const r of await cache.keys()) {
-        const m = new URL(r.url).pathname.match(/^\/api\/trips\/(\d+)(\/|$)/);
-        if (m && !ids.has(m[1]) && !newer(await cache.match(r), sent)) await cache.delete(r);
-      }
-    }
+    await cache.put(key, stamped(body, sent, etag));
+    if (key === "/api/trips") await dropUnlisted(cache, body, sent);
   });
+}
+
+/**
+ * Trips no longer in your list (deleted, or no longer shared with you) leave the copy too, unless
+ * kept by a read sent after this list's.
+ */
+async function dropUnlisted(cache, list, sent) {
+  const ids = new Set(JSON.parse(list).map((t) => String(t.id)));
+  for (const r of await cache.keys()) {
+    const m = new URL(r.url).pathname.match(/^\/api\/trips\/(\d+)(\/|$)/);
+    if (m && !ids.has(m[1]) && !newer(await cache.match(r), sent)) await cache.delete(r);
+  }
+  await dropUnlistedInsights(cache, sent);
+}
+
+/**
+ * Place insights that no kept trip lists any more leave the copy with their trip: one is written
+ * from the place's name and its owner's note, which a trip no longer shared with you takes along.
+ * Kept when read after `sent`, like a trip.
+ */
+async function dropUnlistedInsights(cache, sent) {
+  const listed = new Set();
+  const keys = await cache.keys();
+  for (const r of keys) {
+    if (!/^\/api\/trips\/\d+$/.test(new URL(r.url).pathname)) continue;
+    const trip = await cache.match(r).then((t) => t?.json()).catch(() => null);
+    for (const p of trip?.places || []) listed.add(String(p.id));
+  }
+  for (const r of keys) {
+    const m = new URL(r.url).pathname.match(/^\/api\/places\/(\d+)\/insight$/);
+    if (m && !listed.has(m[1]) && !newer(await cache.match(r), sent)) await cache.delete(r);
+  }
 }
 
 /** No connection and no copy of this read: a clear answer instead of a bare network error. */

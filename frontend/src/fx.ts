@@ -229,9 +229,17 @@ export function fxNeeds(detail: TripDetail, home: string, today: string) {
 // same thing) paints numbers at once instead of after a round trip. Memory only, on purpose:
 // which days you spent money on, and in what currency, is never written to the device, and it
 // is gone when the tab closes. (The rates themselves are public; nothing here is per account.)
-const memo = new Map<string, { at: number; data: FxResponse }>();
+// An answer with rates missing (a source down) is kept only briefly, so the next visit asks
+// again: kept for the full ten minutes, it went on undercounting after the rates came back.
+const memo = new Map<string, { at: number; ms: number; data: FxResponse }>();
 const MEMO_MS = 10 * 60_000;
+const MEMO_DEGRADED_MS = 30_000;
 const MEMO_MAX = 20; // every edit that adds a day or a currency makes a new key
+
+/** Whether nothing is missing from an answer for want of a source: today's rates and the days'. */
+const complete = (d: FxResponse) =>
+  d.rates != null && d.latest?.status !== "unavailable" &&
+  !["partial", "unavailable"].includes(d.history?.status ?? "ok");
 const inFlight = new Map<string, Promise<FxResponse>>();
 
 function fetchRates(key: string, home: string, symbols: string[], dates: string[]): Promise<FxResponse> {
@@ -241,7 +249,7 @@ function fetchRates(key: string, home: string, symbols: string[], dates: string[
   const p = api.get<FxResponse>(`/fx/${home}?symbols=${symbols.join(",")}&dates=${dates.join(",")}`, { background: true })
     .then((data) => {
       memo.delete(key); // re-inserted at the end, so the oldest key is the first to go
-      memo.set(key, { at: Date.now(), data });
+      memo.set(key, { at: Date.now(), ms: complete(data) ? MEMO_MS : MEMO_DEGRADED_MS, data });
       if (memo.size > MEMO_MAX) memo.delete(memo.keys().next().value as string);
       return data;
     })
@@ -257,7 +265,7 @@ export function useRateBook(home: string, detail: TripDetail): RateBook {
   const today = isoDate(new Date());
   const { symbols, dates } = useMemo(() => fxNeeds(detail, home, today), [detail, home, today]);
   const key = `${home}|${symbols.join(",")}|${dates.join(",")}`;
-  const fresh = (hit?: { at: number }) => !!hit && Date.now() - hit.at < MEMO_MS;
+  const fresh = (hit?: { at: number; ms: number }) => !!hit && Date.now() - hit.at < hit.ms;
   const [held, setHeld] = useState<Held>(() => {
     const hit = memo.get(key);
     // An older answer still paints while the new one loads; the "≈" line waits for the new one.

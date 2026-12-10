@@ -53,6 +53,13 @@ export function OfflineNotice({ offline, savedAt, now = new Date(), nudged = fal
   onRetry?: () => Promise<void>;
 }) {
   const [trying, setTrying] = useState(false);
+  // The live region is on the page a moment before its first words, so they are announced too: a
+  // region that arrives with its text already in it often isn't.
+  const [speak, setSpeak] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setSpeak(true), 50);
+    return () => window.clearTimeout(t);
+  }, []);
   const saved = savedAt != null ? new Date(savedAt) : null;
   const ago = saved ? relativeTime(saved, now) : "";
   function retry() {
@@ -62,7 +69,7 @@ export function OfflineNotice({ offline, savedAt, now = new Date(), nudged = fal
   }
 
   return (
-    <div className="banner offline" role="status">
+    <div className="banner offline">
       {offline ? <CloudOff size={15} aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}
       <div className="grow">
         <div>
@@ -75,13 +82,17 @@ export function OfflineNotice({ offline, savedAt, now = new Date(), nudged = fal
             </>
           )}
         </div>
-        {/* Keyed by the tap count, so a screen reader announces the same words again. */}
-        <div className="banner-sub" key={nudge}>
-          {offline
-            ? (nudged ? "Needs a connection. Nothing changed."
-              : unsure ? "Couldn't confirm that change. Check it once you're back online."
-              : "Read-only until you're back online.")
-            : (nudged ? "Wait for the update. Nothing changed." : "Read-only until it's up to date.")}
+        {/* The live region is this line alone: the copy's age above changes every minute and
+            mustn't be read out each time, while a change of state and a tap's explanation are.
+            Keyed by the tap count, so a screen reader announces the same words again. */}
+        <div role="status">
+          <div className="banner-sub" key={nudge}>
+            {!speak ? "\u00a0" : offline
+              ? (nudged ? "Needs a connection. Nothing changed."
+                : unsure ? "Couldn't confirm that change. Check it once you're back online."
+                : "Read-only until you're back online.")
+              : (nudged ? "Wait for the update. Nothing changed." : "Read-only until it's up to date.")}
+          </div>
         </div>
       </div>
       {/* An installed iPhone app has no reload and no pull-to-refresh: this is the way back. */}

@@ -40,6 +40,8 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/v1/currencies") { res.end(JSON.stringify(Object.fromEntries(BASES.map((b) => [b, b])))); return; }
   // An upstream that moved: if this were followed, the request would succeed against /v6/latest/ILS.
   if (url.pathname === "/v6/latest/RDR") { res.writeHead(302, { location: "/v6/latest/ILS" }).end(); return; }
+  // Codes starting with Q are ones today's source doesn't know, answered the way open.er-api does.
+  if (url.pathname.startsWith("/v6/latest/Q")) { res.writeHead(404).end('{"result":"error","error-type":"unsupported-code"}'); return; }
   if (url.pathname.startsWith("/v6/latest/")) {
     res.end(JSON.stringify({ result: "success", time_last_update_unix: 1765238400, rates: { ILS: 1, JPY: 41.6 } }));
     return;
@@ -173,10 +175,40 @@ test("past the window cap, the newest days are fetched and the oldest wait", asy
   assert.equal(calls.filter((p) => p.includes("..")).length, 6);
 });
 
-test("a redirect from an upstream is refused, never followed", async () => {
+test("today's rates: a code the source doesn't know is asked about once, not on every request", async () => {
   calls = [];
-  await assert.rejects(fx.getLatest("RDR"), (e: Error & { status?: number }) => e.status === 502);
+  await assert.rejects(fx.getLatest("QAA", "erin"), (e: Error & { status?: number }) => e.status === 502);
+  await assert.rejects(fx.getLatest("QAA", "erin"), (e: Error & { status?: number }) => e.status === 502);
+  await assert.rejects(fx.getLatest("QAA", "frank"), (e: Error & { status?: number }) => e.status === 502);
+  assert.deepEqual(calls, ["/v6/latest/QAA"]);
+});
+
+test("today's rates: one account can't use up the minute's budget for everyone", async () => {
+  calls = [];
+  // Twelve codes nobody has asked for yet (each is cached once fetched), all from one account.
+  const codes = Array.from({ length: 13 }, (_, i) => `AB${String.fromCharCode(65 + i)}`);
+  for (const c of codes.slice(0, 12)) await fx.getLatest(c, "gina");
+  assert.equal(calls.length, 12);
+  await assert.rejects(fx.getLatest(codes[12], "gina"), (e: Error & { status?: number }) => e.status === 502);
+  assert.equal(calls.length, 12, "her thirteenth wasn't sent");
+  assert.ok((await fx.getLatest(codes[12], "hank")).rates, "someone else's still is");
+  assert.equal(calls.length, 13);
+});
+
+test("a redirect from an upstream is refused, never followed, and the reason stays in the log", async () => {
+  calls = [];
+  const warn = console.warn;
+  const logged: string[] = [];
+  console.warn = (...args: unknown[]) => { logged.push(args.join(" ")); };
+  try {
+    await assert.rejects(fx.getLatest("RDR"), (e: Error & { status?: number }) =>
+      e.status === 502 && e.message === "Exchange rates are unavailable right now.");
+  } finally {
+    console.warn = warn;
+  }
   assert.deepEqual(calls, ["/v6/latest/RDR"], "the redirect target was never requested");
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /^FX: latest rates unreachable \(.+\); not asking again for 5 min\.$/);
 });
 
 test("future dates are missing without asking; a dead upstream is 'unavailable', not wrong", async () => {

@@ -8,8 +8,9 @@
  *    undated ones, and every currency the ECB doesn't publish. Cached 12 h in settings, as before.
  *
  * Both base URLs can be overridden (FX_HISTORY_URL, FX_LATEST_URL) — for a self-hosted Frankfurter,
- * or a local mock in tests. Every upstream call has a timeout, and a failure parks that upstream for
- * a few minutes, so a dead rates service costs one slow request rather than one per page load.
+ * or a local mock in tests. Every upstream call has a timeout and counts against per-minute budgets,
+ * and a failure parks that upstream for a few minutes, so a dead rates service costs one slow
+ * request rather than one per page load.
  */
 import { db, getSetting, setSetting } from "./db.js";
 
@@ -36,11 +37,12 @@ const TIMEOUT_MS = 5_000;
 const COOLDOWN_MS = 5 * 60_000;          // after a failure, leave that upstream alone this long
 const PROVISIONAL_TTL_MIN = 60;         // a day whose own fixing isn't out yet is re-asked after this
 const LATEST_TTL_MS = 12 * 3600_000;
+const UNKNOWN_TTL_MS = 3600_000;         // a code today's source doesn't know isn't asked about again for this long
 const CURRENCIES_TTL_MS = 7 * 24 * 3600_000;
 const LOOKBACK_DAYS = 7;                 // longest TARGET closure is 4 days (Good Friday..Easter Monday)
 const WINDOW_DAYS = 92;                  // one upstream request spans at most this many days
 const MAX_WINDOWS = 6;                   // per API call; the rest come back as `missing`
-const MAX_PER_MINUTE = 30;               // upstream history requests per minute, whole server
+const MAX_PER_MINUTE = 30;               // upstream requests per minute to each source, whole server
 const MAX_PER_USER_PER_MINUTE = 12;      // ...and per account, so one account can't use up everyone's
 const MAX_AGE_YEARS = 10;                // older dates are never fetched: bounds what one account can make us store
 const FIRST_FIXING = "1999-01-04";       // the ECB series starts here
@@ -62,9 +64,9 @@ function sourceUrl(env: string, fallback: string, what: string): string | null {
   console.error(`FX: ${env} must be an http:// or https:// URL. ${what} are turned off until it is fixed.`);
   return null;
 }
-const SOURCES: Record<Source, { url: string | null; env: string }> = {
-  history: { url: sourceUrl("FX_HISTORY_URL", "https://api.frankfurter.dev/v1", "Day rates"), env: "FX_HISTORY_URL" },
-  latest: { url: sourceUrl("FX_LATEST_URL", "https://open.er-api.com/v6/latest", "Today's rates"), env: "FX_LATEST_URL" },
+const SOURCES: Record<Source, { url: string | null }> = {
+  history: { url: sourceUrl("FX_HISTORY_URL", "https://api.frankfurter.dev/v1", "Day rates") },
+  latest: { url: sourceUrl("FX_LATEST_URL", "https://open.er-api.com/v6/latest", "Today's rates") },
 };
 
 // ---------- dates: plain UTC date-only strings ----------
@@ -140,7 +142,9 @@ function cleanRates(raw: unknown): Record<string, number> {
 const cooldownUntil = new Map<Source, number>();
 const NOT_FOUND = Symbol("not found");
 
-const upstreamError = (msg: string) => Object.assign(new Error(msg), { status: 502 });
+// All the app is ever told when an upstream can't be used. Why goes to the server log: the reason
+// names the upstream's address, which is the admin's business, not every signed-in account's.
+const upstreamError = () => Object.assign(new Error("Exchange rates are unavailable right now."), { status: 502 });
 
 /** Leave an upstream alone for a while, and say so once in the log, where an admin will look. */
 function pause(which: Source, ms: number, why: string) {
@@ -148,31 +152,32 @@ function pause(which: Source, ms: number, why: string) {
   console.warn(`FX: ${which} rates ${why}; not asking again for ${Math.ceil(ms / 60_000)} min.`);
 }
 
-// When recent history requests went out: the whole server's, and each account's.
-const recentAll: number[] = [];
-const recentByUser = new Map<string, number[]>();
+// When recent upstream requests went out, per source: the whole server's, and each account's.
+const recent = new Map<Source, { all: number[]; byUser: Map<string, number[]> }>();
 
-/** Takes one history request from this minute's budgets, or returns false if either is used up. */
-function spendBudget(user: string): boolean {
+/** Takes one request from this minute's budgets for `which`, or returns false if either is used up. */
+function spendBudget(which: Source, user: string): boolean {
   const now = Date.now();
   const fresh = (list: number[]) => {
     while (list.length && now - list[0] >= 60_000) list.shift();
     return list;
   };
-  const mine = fresh(recentByUser.get(user) || []);
-  if (fresh(recentAll).length >= MAX_PER_MINUTE || mine.length >= MAX_PER_USER_PER_MINUTE) return false;
-  recentAll.push(now);
+  const spent = recent.get(which) || { all: [], byUser: new Map<string, number[]>() };
+  recent.set(which, spent);
+  const mine = fresh(spent.byUser.get(user) || []);
+  if (fresh(spent.all).length >= MAX_PER_MINUTE || mine.length >= MAX_PER_USER_PER_MINUTE) return false;
+  spent.all.push(now);
   mine.push(now);
-  recentByUser.set(user, mine);
+  spent.byUser.set(user, mine);
   return true;
 }
 
-/** GET one upstream URL as JSON. A history request is charged to `user`'s budget and the server's. */
+/** GET one upstream URL as JSON, charged to `user`'s budget for that source and the server's. */
 async function getJson(which: Source, path: string, user = ""): Promise<any> {
-  const { url, env } = SOURCES[which];
-  if (!url) throw upstreamError(`${which} rates are turned off: ${env} isn't an http(s) URL`);
-  if (Date.now() < (cooldownUntil.get(which) || 0)) throw upstreamError(`${which} rates paused after a failure`);
-  if (which === "history" && !spendBudget(user)) throw upstreamError("history request budget used up this minute");
+  const { url } = SOURCES[which];
+  if (!url) throw upstreamError(); // turned off: said once in the log, at startup
+  if (Date.now() < (cooldownUntil.get(which) || 0)) throw upstreamError();
+  if (!spendBudget(which, user)) throw upstreamError();
   let r: Response;
   try {
     r = await fetch(`${url}${path}`, {
@@ -185,19 +190,19 @@ async function getJson(which: Source, path: string, user = ""): Promise<any> {
   } catch (e: any) {
     const why = e?.name === "TimeoutError" ? "timeout" : e?.cause?.message || e?.message || String(e);
     pause(which, COOLDOWN_MS, `unreachable (${why})`);
-    throw upstreamError(`${which} rates unreachable (${why})`);
+    throw upstreamError();
   }
   if (r.status === 404 || r.status === 422) return NOT_FOUND;
   if (!r.ok) {
     const retry = Number(r.headers.get("retry-after"));
     pause(which, r.status === 429 && retry > 0 ? retry * 1000 : COOLDOWN_MS, `failed (${r.status})`);
-    throw upstreamError(`${which} rates failed (${r.status})`);
+    throw upstreamError();
   }
   try {
     return await r.json();
   } catch {
     pause(which, COOLDOWN_MS, "sent something that isn't JSON");
-    throw upstreamError(`${which} rates sent something that isn't JSON`);
+    throw upstreamError();
   }
 }
 
@@ -329,9 +334,15 @@ export async function getHistory(base: string, dates: string[], symbols: string[
 
 // ---------- latest ----------
 const latestInFlight = new Map<string, Promise<Latest>>();
+// Codes the source answered "not found" for, and when: asked again only after UNKNOWN_TTL_MS, so
+// requests for made-up codes can't each cost an upstream call.
+const unknownSince = new Map<string, number>();
 
-/** Today's rates for `base`. Throws when the source is down and nothing fresh is cached. */
-export function getLatest(base: string): Promise<Latest> {
+/**
+ * Today's rates for `base`. Throws when the source is down and nothing fresh is cached, or doesn't
+ * know the code. An upstream request is charged to `user`, like a history one.
+ */
+export function getLatest(base: string, user = ""): Promise<Latest> {
   const key = `fx_${base}`;
   const raw = getSetting(key);
   if (raw) {
@@ -340,13 +351,13 @@ export function getLatest(base: string): Promise<Latest> {
       if (Date.now() - c.ts < LATEST_TTL_MS) return Promise.resolve({ rates: c.rates, as_of: c.as_of ?? null, cached: true });
     } catch { /* refetch */ }
   }
+  if (Date.now() - (unknownSince.get(base) ?? -Infinity) < UNKNOWN_TTL_MS) return Promise.reject(upstreamError());
   const running = latestInFlight.get(base);
   if (running) return running;
   const p = (async () => {
-    const data = await getJson("latest", `/${base}`);
-    if (data === NOT_FOUND || data?.result !== "success" || !data.rates) {
-      throw upstreamError("FX rates unavailable");
-    }
+    const data = await getJson("latest", `/${base}`, user);
+    if (data === NOT_FOUND) unknownSince.set(base, Date.now());
+    if (data === NOT_FOUND || data?.result !== "success" || !data.rates) throw upstreamError();
     const rates = cleanRates(data.rates);
     const as_of = data.time_last_update_unix ? new Date(data.time_last_update_unix * 1000).toISOString() : null;
     setSetting(key, JSON.stringify({ ts: Date.now(), rates, as_of }));

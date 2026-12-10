@@ -185,6 +185,9 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
     count(BOOKING_KIND_CAT[b.kind] || "other", b.leg_id, all.add(bookHome.get(b.id)!, b.cost as number, b.currency));
   }
   const grandTotal = all.value;
+  // The heading names the rate basis once it's known, and only where true: with no amount at its
+  // own day's rate (day rates down, or none published for this home currency), it's today's.
+  const basis = book.loading ? "" : all.dayRated > 0 ? ", at each day's exchange rate" : ", at today's rate";
   const approx = approxNote(all, book);
   const uncounted = uncountedNote(all, book);
 
@@ -358,7 +361,7 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
 
   return (
     <div className="pad wide">
-      <h2>Summary <span className="hint">— in {home}, at each day's exchange rate</span></h2>
+      <h2>Summary <span className="hint">— in {home}{basis}</span></h2>
       <div className="exp-summary">
         <div className="exp-stat">
           <div className="exp-num" aria-busy={!ready}>{ready ? fmtMoney(grandTotal, home) : "…"}</div>

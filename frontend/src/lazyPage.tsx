@@ -63,7 +63,7 @@ export function lazyPage<P extends object>(
   let inflight: Promise<void> | undefined;
   let failed = false;
   // React keeps a failed lazy failed, which is what stops a missing file from retrying in a loop
-  // as it re-renders. So a new attempt (a tap, the warm-up, reopening the map, a page App's
+  // as it re-renders. So a new attempt (a tap, the warm-up, the map's own retry, a page App's
   // connection gate lets through once the server answers) gets a fresh one; a re-render never
   // starts an attempt.
   const attempt = () => lazy(() => preload().then(() => ({ default: loaded! }), (err) => {
