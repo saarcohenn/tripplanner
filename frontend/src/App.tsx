@@ -213,8 +213,10 @@ export default function App() {
   // trips opened with signal are kept), so the page can say that rather than "select a trip".
   const [unkeptTrip, setUnkeptTrip] = useState<number | null>(null);
   /**
-   * Reads the open trip. true: a live answer; false: the copy, or it failed; null: let go, because
-   * another trip was picked while it was out (even if the first one was picked again since).
+   * Reads the open trip. true: a live answer, or nothing to wait for (no trip open, or it's
+   * gone: 403/404); false: the copy; null: not shown, because another trip was picked before it
+   * came back (even if this one was picked again since) or before it was sent. Any other
+   * failure rejects.
    */
   const loadDetail = useCallback(async (opts?: ReadOpts): Promise<boolean | null> => {
     if (selectedId == null) { setDetail(null); return true; }
@@ -222,7 +224,9 @@ export default function App() {
     // isn't waited for (a catch-up kept edits off until a slow read of the trip it had left came
     // back), and how it ends changes nothing either: failing late, it put the app back offline
     // over the live trip on screen. The request itself goes on, so the worker still keeps that
-    // trip's copy fresh.
+    // trip's copy fresh. A read sent after the pick (say a refresh from the page that was left)
+    // isn't shown either, but how it ends still counts: it's newer news about the connection than
+    // the picked trip's answer.
     let abandoned = false;
     const dropped = () => abandoned || pickedRef.current !== selectedId;
     let wake = () => {};

@@ -40,10 +40,14 @@ const FAILING: Record<string, (res: http.ServerResponse) => void> = {
   TMR: (res) => { res.writeHead(429).end("{}"); },
   // Slow, then a 503, which on its own parks the source for a minute.
   SLW: (res) => { setTimeout(() => res.writeHead(503).end("{}"), 100); },
-  // Saying how long to wait: in seconds, as a date, and far too long.
+  // Saying how long to wait: in seconds, as a date, far too long, and for under a minute.
   MNT: (res) => { res.writeHead(503, { "retry-after": "120" }).end("{}"); },
   MND: (res) => { res.writeHead(429, { "retry-after": new Date(Date.now() + 180_000).toUTCString() }).end("{}"); },
   MNC: (res) => { res.writeHead(503, { "retry-after": "86400" }).end("{}"); },
+  MNS: (res) => { res.writeHead(503, { "retry-after": "30" }).end("{}"); },
+  // A Retry-After that doesn't count: no time at all, and on a status that isn't a 429 or 503.
+  MNZ: (res) => { res.writeHead(429, { "retry-after": "0" }).end("{}"); },
+  MNF: (res) => { res.writeHead(500, { "retry-after": "120" }).end("{}"); },
 };
 // The codes today's source has rates for. Like open.er-api, every answer lists all of them, its base
 // included, and any other code is one it doesn't know. The AB* codes are made up for the budget test.
@@ -317,7 +321,7 @@ test("a 429 that doesn't say for how long parks that upstream for 5 min, and a f
   }
 });
 
-test("a Retry-After on a 429 or 503 is kept to, in seconds or as a date, for up to an hour", async () => {
+test("a Retry-After on a 429 or 503 is kept to, in seconds or as a date, for up to an hour; others get the usual pause", async () => {
   const warn = console.warn;
   const logged: string[] = [];
   console.warn = (...args: unknown[]) => { logged.push(args.join(" ")); };
@@ -326,17 +330,22 @@ test("a Retry-After on a 429 or 503 is kept to, in seconds or as a date, for up 
   // date has whole seconds, so it's then exactly as far off as it says.
   mock.timers.enable({ apis: ["Date"], now: Math.ceil(Date.now() / 1000) * 1000 + 10 * 60_000 });
   try {
-    for (const [code, status, minutes] of [["MNT", 503, 2], ["MND", 429, 3], ["MNC", 503, 60]] as const) {
+    const cases = [
+      ["MNT", 503, 120, "2 min"], ["MND", 429, 180, "3 min"], ["MNC", 503, 3600, "60 min"], ["MNS", 503, 30, "30 s"],
+      // A 429's own 5 min, and any failure's minute.
+      ["MNZ", 429, 300, "5 min"], ["MNF", 500, 60, "1 min"],
+    ] as const;
+    for (const [code, status, seconds, said] of cases) {
       calls = [];
       logged.length = 0;
       await assert.rejects(fx.getLatest(code), refused);
-      assert.deepEqual(logged, [`FX: latest rates failed (${status}); not asking again for ${minutes} min.`]);
-      mock.timers.tick(minutes * 60_000 - 1000);
+      assert.deepEqual(logged, [`FX: latest rates failed (${status}); not asking again for ${said}.`]);
+      mock.timers.tick(seconds * 1000 - 1000);
       await assert.rejects(fx.getLatest(code), refused);
-      assert.equal(calls.length, 1, `${code}: left alone until a second before ${minutes} min`);
+      assert.equal(calls.length, 1, `${code}: left alone until a second before ${said}`);
       mock.timers.tick(1000);
       await assert.rejects(fx.getLatest(code), refused);
-      assert.equal(calls.length, 2, `${code}: asked again at ${minutes} min`);
+      assert.equal(calls.length, 2, `${code}: asked again at ${said}`);
       mock.timers.tick(61 * 60_000); // past the pause that second answer set
     }
   } finally {
