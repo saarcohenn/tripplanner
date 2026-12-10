@@ -112,6 +112,8 @@ export class HomeTotal {
   value = 0;
   /** How many amounts made it into `value`. */
   counted = 0;
+  /** How many of those were converted from another currency. */
+  converted = 0;
   undated = 0;
   tooOld = 0;
   unavailable = 0;
@@ -127,6 +129,7 @@ export class HomeTotal {
     }
     this.value += c.value;
     this.counted++;
+    if (c.basis.kind !== "same") this.converted++;
     if (c.basis.kind === "day") {
       this.dayRated++;
       if (c.basis.provisional) this.notOutYet++;

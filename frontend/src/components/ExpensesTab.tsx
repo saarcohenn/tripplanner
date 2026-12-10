@@ -185,14 +185,18 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
     count(BOOKING_KIND_CAT[b.kind] || "other", b.leg_id, all.add(bookHome.get(b.id)!, b.cost as number, b.currency));
   }
   const grandTotal = all.value;
+  // A budget is a target, not a purchase, so it is held at today's rate.
+  const budget = trip.budget ? convert(book, trip.budget, trip.currency || home, book.today) : null;
+  const budgetHome = budget?.value ?? 0;
   // The heading names the rate basis once it's known, and only where true: with no amount at its
-  // own day's rate (day rates down, or none published for this home currency), it's today's.
-  const basis = book.loading ? "" : all.dayRated > 0 ? ", at each day's exchange rate" : ", at today's rate";
+  // own day's rate (day rates down, or none published for this home currency), it's today's. With
+  // nothing converted, the budget included (no expenses yet, or all in the home currency), no
+  // rate is named at all.
+  const converted = all.converted > 0 || (budget?.value != null && budget.basis.kind !== "same");
+  const basis = book.loading || !converted ? ""
+    : all.dayRated > 0 ? ", at each day's exchange rate" : ", at today's rate";
   const approx = approxNote(all, book);
   const uncounted = uncountedNote(all, book);
-
-  // A budget is a target, not a purchase, so it is held at today's rate.
-  const budgetHome = trip.budget ? convert(book, trip.budget, trip.currency || home, book.today).value ?? 0 : 0;
   // The ring's identity order is the canonical category order, stable as amounts change,
   // which is what keeps a slice's colour from jumping around between visits. Cities are a
   // second category, so they get ranked neutral bars rather than borrowing the same hues.

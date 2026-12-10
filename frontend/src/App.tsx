@@ -141,9 +141,14 @@ export default function App() {
     if (openTripId != null && userId != null) rememberTrip(userId, openTripId);
   }, [openTripId, userId]);
   // The trip picked now, for dropping the reply to a read of one picked before it: a slow read (a
-  // catch-up's, on a weak signal) used to put the previous trip back on screen, editable.
+  // catch-up's, on a weak signal) used to put the previous trip back on screen, editable. Reads
+  // still out are woken the moment another trip is picked (repicked), so none is waited for.
   const pickedRef = useRef<number | null>(null);
-  useLayoutEffect(() => { pickedRef.current = selectedId; }, [selectedId]);
+  const repicked = useRef(new Set<() => void>());
+  useLayoutEffect(() => {
+    pickedRef.current = selectedId;
+    for (const wake of [...repicked.current]) wake();
+  }, [selectedId]);
   // Tab is deep-linkable via the URL hash (e.g. /#Plan) and kept in sync for reload/PWA re-entry
   const [tab, setTab] = useState<Tab>(() => {
     const h = decodeURIComponent(window.location.hash.slice(1));
@@ -207,18 +212,32 @@ export default function App() {
   // A trip that couldn't be opened for want of a connection and isn't in the copy either (only
   // trips opened with signal are kept), so the page can say that rather than "select a trip".
   const [unkeptTrip, setUnkeptTrip] = useState<number | null>(null);
-  const loadDetail = useCallback(async (opts?: ReadOpts) => {
+  /**
+   * Reads the open trip. true: a live answer; false: the copy, or it failed; null: let go, because
+   * another trip was picked while it was out (even if the first one was picked again since).
+   */
+  const loadDetail = useCallback(async (opts?: ReadOpts): Promise<boolean | null> => {
     if (selectedId == null) { setDetail(null); return true; }
-    // Another trip was picked while this read was out: its answer is old news, never shown.
-    const dropped = () => pickedRef.current !== selectedId;
+    // Another trip was picked while this read was out: its answer is old news. It isn't shown and
+    // isn't waited for (a catch-up kept edits off until a slow read of the trip it had left came
+    // back), and how it ends changes nothing either: failing late, it put the app back offline
+    // over the live trip on screen. The request itself goes on, so the worker still keeps that
+    // trip's copy fresh.
+    let abandoned = false;
+    const dropped = () => abandoned || pickedRef.current !== selectedId;
+    let wake = () => {};
+    const switched = new Promise<null>((resolve) => { wake = () => { abandoned = true; resolve(null); }; });
+    const read = api.read<TripDetail>(`/trips/${selectedId}`, { ...opts, shows: "trip", abandoned: () => abandoned });
+    repicked.current.add(wake);
     try {
-      const { data, savedAt } = await api.read<TripDetail>(`/trips/${selectedId}`, { ...opts, shows: "trip" });
-      if (dropped()) return false;
+      const answer = await Promise.race([read, switched]);
+      if (answer === null || dropped()) { abandoned = true; read.catch(() => {}); return null; }
+      const { data, savedAt } = answer;
       setDetail(data);
       setUnkeptTrip(null);
       return savedAt == null;
     } catch (e) {
-      if (dropped()) return false;
+      if (dropped()) return null;
       // Never another trip's details under this one's name (one switched to offline, not kept).
       setDetail((d) => (d && d.trip.id !== selectedId ? null : d));
       if (e instanceof OfflineError) {
@@ -237,6 +256,8 @@ export default function App() {
       await loadTrips().catch(() => {});
       setSelectedId((cur) => (cur === selectedId ? null : cur));
       return true;
+    } finally {
+      repicked.current.delete(wake);
     }
   }, [selectedId, loadTrips]);
   const latestLoadDetail = useRef(loadDetail);
@@ -379,8 +400,11 @@ export default function App() {
         // when it changed: every read is a new object, and Profile refills its form from a new user.
         const live = me.savedAt == null ? me.data.user : null;
         if (live) setCurrentUser((cur) => (sameUser(cur, live) ? cur : live));
-        // Another trip was picked while this ran, so that read was dropped: read the one on screen.
-        const openLive = pickedRef.current === selectedId ? tripLive : await latestLoadDetail.current();
+        // Another trip was picked while this ran, so that read was let go (null): read the one on
+        // screen, even when it's the trip this began with, picked away from and back to. Again if
+        // that read is let go too (another pick while it was out), a few times at most.
+        let openLive = pickedRef.current === selectedId ? tripLive : null;
+        for (let tries = 0; openLive === null && tries < 3; tries++) openLive = await latestLoadDetail.current();
         if (live && tripsLive && openLive) setCaughtUp((n) => n + 1);
         loadNotifications().catch(() => {});
       } else if (authState === "loggedOut" && bootFailedOffline.current) {

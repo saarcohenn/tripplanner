@@ -10,8 +10,13 @@ type Props = {
   fallback?: (error: Error) => ReactNode;
   /** A page meant to work offline (Plan): its notice can't send you to it. */
   offlineOk?: boolean;
+  /**
+   * When this changes while the fallback shows, the children get one more try (the day map, on
+   * another day). Changing the key instead would rebuild them every time, error or not.
+   */
+  resetKey?: unknown;
 };
-type State = { error: Error | null };
+type State = { error: Error | null; resetKey?: unknown };
 
 /**
  * One component throwing used to blank the whole app, which on a phone abroad looks exactly like
@@ -24,8 +29,13 @@ export default class ErrorBoundary extends Component<Props, State> {
   private unfollow: (() => void) | null = null;
   private onConnection = () => this.forceUpdate();
 
-  static getDerivedStateFromError(error: Error): State {
+  static getDerivedStateFromError(error: Error): Partial<State> {
     return { error };
+  }
+
+  static getDerivedStateFromProps(props: Props, state: State): Partial<State> | null {
+    if (Object.is(props.resetKey, state.resetKey)) return null;
+    return state.error ? { error: null, resetKey: props.resetKey } : { resetKey: props.resetKey };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {

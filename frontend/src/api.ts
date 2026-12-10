@@ -14,6 +14,12 @@ export type ReadOpts = {
   background?: boolean;
   /** What this read puts on screen (the open trip, the trip list): from the copy, the notice dates it. */
   shows?: Shown;
+  /**
+   * True once nobody wants the answer any more (another trip was picked while it was out). Then
+   * how it ends says nothing about the connection: arriving late, a failure or the copy put the
+   * app back offline over the live trip on screen. The request still goes through the worker.
+   */
+  abandoned?: () => boolean;
 };
 
 /** A read's data, and when it was saved if it came from the copy kept for the road (else null). */
@@ -36,7 +42,7 @@ async function http<T>(method: string, url: string, body?: unknown, opts: ReadOp
     throw new OfflineError("You're offline, so nothing was changed. Try again when you have signal.");
   }
   const unreachable = () => {
-    if (!opts.background) connection.unreachable();
+    if (!opts.background && !opts.abandoned?.()) connection.unreachable();
     return method === "GET"
       ? new OfflineError("You're offline, and this isn't saved on this phone yet.")
       : new OfflineError("No answer from TripPlanner, so this change may not have been saved. Check it once you're back online.", true);
@@ -63,7 +69,9 @@ async function http<T>(method: string, url: string, body?: unknown, opts: ReadOp
   // the server restarts, a Wi-Fi login page, an auth proxy's HTML 401. Or the worker had no copy.
   if (res.headers.has("x-tp-offline") || !isJson(res)) throw unreachable();
   const savedAt = res.headers.has("x-tp-copy") ? Date.parse(res.headers.get("x-tp-saved-at") || "") || 0 : null;
-  if (savedAt != null) {
+  if (opts.abandoned?.()) {
+    // Let go of (see ReadOpts.abandoned): what the app knows about the connection stays as it is.
+  } else if (savedAt != null) {
     connection.copy(savedAt, opts.shows);
     // The copy stood in for a start-up read that failed or crawled. If TripPlanner answers its
     // health check, only that read was slow: the app catches up now (App), not at the next retry,

@@ -9,8 +9,9 @@
  *
  * Both base URLs can be overridden (FX_HISTORY_URL, FX_LATEST_URL) — for a self-hosted Frankfurter,
  * or a local mock in tests. Every upstream call has a timeout and counts against per-minute budgets,
- * and a failure parks that upstream for a few minutes, so a dead rates service costs one slow
- * request rather than one per page load.
+ * and a failure parks that upstream for a minute (a 429 for longer, and a Retry-After for as long as
+ * it asks, up to an hour), so a dead rates service costs one slow request a minute rather than one
+ * per page load, and its rates are back about a minute after it is.
  */
 import { db, getSetting, setSetting } from "./db.js";
 
@@ -34,7 +35,12 @@ type Series = Record<string, Record<string, number>>; // fixing date -> code -> 
 type Source = "history" | "latest";
 
 const TIMEOUT_MS = 5_000;
-const COOLDOWN_MS = 5 * 60_000;          // after a failure, leave that upstream alone this long
+// After a failure, that upstream is left alone this long. Short, because a page whose answer had
+// rates missing asks again on its next visit once 30 s have passed (MEMO_DEGRADED_MS in
+// frontend/src/fx.ts): parked for 5 min, day rates stayed off for over 5 min after the source was back.
+const COOLDOWN_MS = 60_000;
+const RATE_LIMITED_MS = 5 * 60_000;     // ...but this long after a 429 that doesn't say for how long
+const MAX_RETRY_AFTER_MS = 3600_000;    // ...and never longer than this, whatever an upstream asks for
 const PROVISIONAL_TTL_MIN = 60;         // a day whose own fixing isn't out yet is re-asked after this
 const LATEST_TTL_MS = 12 * 3600_000;
 const UNKNOWN_TTL_MS = 3600_000;         // a code today's source doesn't know isn't asked about again for this long
@@ -146,10 +152,25 @@ const NOT_FOUND = Symbol("not found");
 // names the upstream's address, which is the admin's business, not every signed-in account's.
 const upstreamError = () => Object.assign(new Error("Exchange rates are unavailable right now."), { status: 502 });
 
-/** Leave an upstream alone for a while, and say so once in the log, where an admin will look. */
+/**
+ * Leave an upstream alone for a while, and say so once in the log, where an admin will look. A
+ * longer pause already set stands: a request that was out when a 429 came back, and then fails
+ * too, mustn't cut the 429's wait down to its own minute.
+ */
 function pause(which: Source, ms: number, why: string) {
-  cooldownUntil.set(which, Date.now() + ms);
-  console.warn(`FX: ${which} rates ${why}; not asking again for ${Math.ceil(ms / 60_000)} min.`);
+  const until = Date.now() + ms;
+  if (until <= (cooldownUntil.get(which) ?? 0)) return;
+  cooldownUntil.set(which, until);
+  const howLong = ms < 60_000 ? `${Math.ceil(ms / 1000)} s` : `${Math.ceil(ms / 60_000)} min`;
+  console.warn(`FX: ${which} rates ${why}; not asking again for ${howLong}.`);
+}
+
+/** How long a Retry-After asks to be left alone, in seconds or as a date, up to an hour; or null. */
+function retryAfterMs(r: Response): number | null {
+  const v = r.headers.get("retry-after")?.trim() ?? "";
+  if (!v) return null;
+  const ms = /^\d+$/.test(v) ? Number(v) * 1000 : Date.parse(v) - Date.now();
+  return Number.isFinite(ms) && ms > 0 ? Math.min(ms, MAX_RETRY_AFTER_MS) : null;
 }
 
 // When recent upstream requests went out, per source: the whole server's, and each account's.
@@ -194,8 +215,10 @@ async function getJson(which: Source, path: string, user = ""): Promise<any> {
   }
   if (r.status === 404 || r.status === 422) return NOT_FOUND;
   if (!r.ok) {
-    const retry = Number(r.headers.get("retry-after"));
-    pause(which, r.status === 429 && retry > 0 ? retry * 1000 : COOLDOWN_MS, `failed (${r.status})`);
+    // A 429 or 503 may say how long to wait. A 429 that doesn't still means "too often", so it
+    // waits longer than any other failure.
+    const asked = r.status === 429 || r.status === 503 ? retryAfterMs(r) : null;
+    pause(which, asked ?? (r.status === 429 ? RATE_LIMITED_MS : COOLDOWN_MS), `failed (${r.status})`);
     throw upstreamError();
   }
   try {
@@ -334,9 +357,32 @@ export async function getHistory(base: string, dates: string[], symbols: string[
 
 // ---------- latest ----------
 const latestInFlight = new Map<string, Promise<Latest>>();
-// Codes the source answered "not found" for, and when: asked again only after UNKNOWN_TTL_MS, so
-// requests for made-up codes can't each cost an upstream call.
+// Codes the source answered "not found" for, and when: asked again only after UNKNOWN_TTL_MS.
 const unknownSince = new Map<string, number>();
+
+const keptLatest = db.prepare("SELECT value FROM settings WHERE key GLOB 'fx_[A-Z][A-Z][A-Z]'");
+
+/**
+ * Whether today's source may have rates for `code`, which has no answer of its own kept. Each
+ * answer it gives lists every code it has (about 160), so the answers kept here hold its list, and
+ * a code missing from all of them is refused without asking. A made-up code used to cost an
+ * upstream request each, a dozen a minute from one account, until the source's rate limit paused
+ * today's rates for everyone. Before any answer is kept (a new server) there's no list to go by,
+ * so each code is asked about at most once an hour (unknownSince).
+ */
+function mayHaveRates(code: string): boolean {
+  let listed = false;
+  // Row by row: a real code is on the first answer's list, so only a made-up one reads them all.
+  for (const { value } of keptLatest.iterate() as IterableIterator<{ value: string }>) {
+    try {
+      const rates = JSON.parse(value).rates;
+      if (!rates || typeof rates !== "object" || !Object.keys(rates).length) continue;
+      if (Object.hasOwn(rates, code)) return true;
+      listed = true;
+    } catch { /* unreadable: no evidence either way */ }
+  }
+  return !listed;
+}
 
 /**
  * Today's rates for `base`. Throws when the source is down and nothing fresh is cached, or doesn't
@@ -352,12 +398,17 @@ export function getLatest(base: string, user = ""): Promise<Latest> {
     } catch { /* refetch */ }
   }
   if (Date.now() - (unknownSince.get(base) ?? -Infinity) < UNKNOWN_TTL_MS) return Promise.reject(upstreamError());
+  // A code with an answer of its own kept, however old, is known, whether or not that answer lists
+  // its base. Any other has to be on the source's list.
+  if (raw == null && !mayHaveRates(base)) return Promise.reject(upstreamError());
   const running = latestInFlight.get(base);
   if (running) return running;
   const p = (async () => {
     const data = await getJson("latest", `/${base}`, user);
-    if (data === NOT_FOUND) unknownSince.set(base, Date.now());
-    if (data === NOT_FOUND || data?.result !== "success" || !data.rates) throw upstreamError();
+    // A code the source doesn't know, whether it says so with a 404 or in the body of a 200.
+    const unknown = data === NOT_FOUND || data?.["error-type"] === "unsupported-code";
+    if (unknown) unknownSince.set(base, Date.now());
+    if (unknown || data?.result !== "success" || !data.rates) throw upstreamError();
     const rates = cleanRates(data.rates);
     const as_of = data.time_last_update_unix ? new Date(data.time_last_update_unix * 1000).toISOString() : null;
     setSetting(key, JSON.stringify({ ts: Date.now(), rates, as_of }));

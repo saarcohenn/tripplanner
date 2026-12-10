@@ -362,9 +362,12 @@ body {
 /* Tab content animates in on every switch. No wrapper element is needed: switching tabs
    unmounts one tab component and mounts another, so the new root is a fresh DOM node and
    its animation runs again. (A wrapper would also nest a second scroll container inside
-   .main and break the map/plan flex layouts.) Ends on transform:none, so it leaves behind
-   no containing block that would trap the map's positioned overlays. */
-.main > .pad, .main > .plan-layout { animation: rise 0.26s var(--ease-out) both; }
+   .main and break the map/plan flex layouts.) Nothing is kept once it ends (fill backwards):
+   kept, its last frame reads as matrix(1, 0, 0, 1, 0, 0) rather than none, and that made the
+   page the containing block of every position:fixed sheet in it. On a phone with a banner
+   above, the top of a tall sheet, its Close button included, was cut off, and the dim left the
+   bars around the page undimmed. */
+.main > .pad, .main > .plan-layout { animation: rise 0.26s var(--ease-out) backwards; }
 
 /* A page whose code is still downloading (PageLoading). Hidden for its first 250 ms, so a page
    that arrives quickly never flashes it, then a quiet skeleton in ink: no amber, because nothing
@@ -1483,11 +1486,13 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
 .chat-input .icon-btn { width: 38px; height: 38px; }
 
 /* The day's own route. Height is set here (not by the map library) so it can shrink on a
-   phone without the tiles guessing. */
+   phone without the tiles guessing. Isolated, so the map library's own stacking stays inside
+   the box: Leaflet puts its zoom buttons and credit line at z-index 1000, which painted them
+   over the sheets that open above Plan (also 1000). */
 .day-map {
   height: 220px; margin: 10px 0 2px; border-radius: 12px; overflow: hidden;
   border: 1px solid var(--border); background: var(--card-tint);
-  display: flex; flex-direction: column;
+  display: flex; flex-direction: column; isolation: isolate;
 }
 .day-map .map, .day-map .leaflet-container { flex: 1; width: 100%; height: 100%; }
 .day-map.empty { height: auto; padding: 12px; border-style: dashed; gap: 8px; }

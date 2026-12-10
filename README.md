@@ -291,7 +291,7 @@ optional; set them on the container (see `docker-compose.yml` and `.env.example`
 | Variable | Default | Expects |
 |---|---|---|
 | `FX_HISTORY_URL` | `https://api.frankfurter.dev/v1` | a Frankfurter-compatible API (`/currencies`, `/2026-12-01..2026-12-08?base=ILS`) |
-| `FX_LATEST_URL` | `https://open.er-api.com/v6/latest` | an open.er-api-compatible API; the base currency is appended (`/ILS`) |
+| `FX_LATEST_URL` | `https://open.er-api.com/v6/latest` | an open.er-api-compatible API; the base currency is appended (`/ILS`), and each answer lists every currency the source has (a code no kept answer lists is refused without asking) |
 
 A value that isn't an `http://` or `https://` URL turns that source off and logs one error at
 startup; the app never falls back to the default host behind your back. Answers are cached (day
