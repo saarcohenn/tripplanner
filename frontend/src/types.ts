@@ -139,6 +139,8 @@ export type Booking = {
   end_date: string | null;
   cost: number | null;
   currency: string;
+  /** The day it was paid, if filled in: only the exchange rate depends on it (fxDate in fx.ts). */
+  paid_date: string | null;
   notes: string;
   source: "user" | "ai";
 };

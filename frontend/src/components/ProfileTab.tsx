@@ -396,7 +396,8 @@ export default function ProfileTab({ currentUser, onUserUpdate, logout }: {
       </label>
       <p className="hint">
         All expenses and bookings — whatever currency you paid in — are converted to this currency
-        in the Expenses summary, so you always see your spending against the budget in the money you think in.
+        in the Expenses summary, so you see what you've spent in the money you think in. A trip's budget
+        stays in the trip's own currency.
       </p>
 
       <UsageSection

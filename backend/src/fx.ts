@@ -5,7 +5,8 @@
  *    days only), for converting an amount at the rate of the day it was spent. A published fixing
  *    never changes, so those rows are kept in SQLite for good (fx_history).
  *  - latest: open.er-api (~160 currencies, refreshed daily), for today's and upcoming amounts,
- *    undated ones, and every currency the ECB doesn't publish. Cached 12 h in settings, as before.
+ *    undated ones, and every currency the ECB doesn't publish. Cached 12 h in settings, and lent
+ *    from there for up to a week while the source is down.
  *
  * Both base URLs can be overridden (FX_HISTORY_URL, FX_LATEST_URL) — for a self-hosted Frankfurter,
  * or a local mock in tests. Every upstream call has a timeout and counts against per-minute budgets,
@@ -36,13 +37,14 @@ type Source = "history" | "latest";
 
 const TIMEOUT_MS = 5_000;
 // After a failure, that upstream is left alone this long. Short, because a page whose answer had
-// rates missing asks again on its next visit once 30 s have passed (MEMO_DEGRADED_MS in
-// frontend/src/fx.ts): parked for 5 min, day rates stayed off for over 5 min after the source was back.
+// rates missing asks again every minute it's open (useRateBook in frontend/src/fx.ts): parked for
+// 5 min, day rates stayed off for over 5 min after the source was back.
 const COOLDOWN_MS = 60_000;
 const RATE_LIMITED_MS = 5 * 60_000;     // ...but this long after a 429 that doesn't say for how long
 const MAX_RETRY_AFTER_MS = 3600_000;    // ...and never longer than this, whatever an upstream asks for
 const PROVISIONAL_TTL_MIN = 60;         // a day whose own fixing isn't out yet is re-asked after this
 const LATEST_TTL_MS = 12 * 3600_000;
+const LATEST_KEPT_MS = 7 * 24 * 3600_000; // ...and with its source down, an answer up to this old still stands in
 const UNKNOWN_TTL_MS = 3600_000;         // a code today's source doesn't know isn't asked about again for this long
 const CURRENCIES_TTL_MS = 7 * 24 * 3600_000;
 const LOOKBACK_DAYS = 7;                 // longest TARGET closure is 4 days (Good Friday..Easter Monday)
@@ -385,16 +387,19 @@ function mayHaveRates(code: string): boolean {
 }
 
 /**
- * Today's rates for `base`. Throws when the source is down and nothing fresh is cached, or doesn't
- * know the code. An upstream request is charged to `user`, like a history one.
+ * Today's rates for `base`. With the source down, the last ones kept, up to a week old: a rate that
+ * is a few days off beats leaving every upcoming booking out of the totals. Throws when there are none,
+ * or when the source doesn't know the code. An upstream request is charged to `user`, like a history one.
  */
 export function getLatest(base: string, user = ""): Promise<Latest> {
   const key = `fx_${base}`;
   const raw = getSetting(key);
+  let kept: (Latest & { ts: number }) | null = null;
   if (raw) {
     try {
       const c = JSON.parse(raw);
-      if (Date.now() - c.ts < LATEST_TTL_MS) return Promise.resolve({ rates: c.rates, as_of: c.as_of ?? null, cached: true });
+      kept = { ts: Number(c.ts) || 0, rates: c.rates, as_of: c.as_of ?? null, cached: true };
+      if (Date.now() - kept.ts < LATEST_TTL_MS) return Promise.resolve(kept);
     } catch { /* refetch */ }
   }
   if (Date.now() - (unknownSince.get(base) ?? -Infinity) < UNKNOWN_TTL_MS) return Promise.reject(upstreamError());
@@ -413,7 +418,10 @@ export function getLatest(base: string, user = ""): Promise<Latest> {
     const as_of = data.time_last_update_unix ? new Date(data.time_last_update_unix * 1000).toISOString() : null;
     setSetting(key, JSON.stringify({ ts: Date.now(), rates, as_of }));
     return { rates, as_of, cached: false };
-  })().finally(() => latestInFlight.delete(base));
+  })().catch((e) => {
+    if (kept?.rates && !unknownSince.has(base) && Date.now() - kept.ts < LATEST_KEPT_MS) return kept;
+    throw e;
+  }).finally(() => latestInFlight.delete(base));
   latestInFlight.set(base, p);
   return p;
 }

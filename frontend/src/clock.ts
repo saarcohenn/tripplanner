@@ -1,11 +1,20 @@
 import { useEffect, useState } from "react";
 
-/** The current time, re-rendering once a minute so "now" and "next" roll over without a reload. */
+/**
+ * The current time, re-rendering once a minute so "now" and "next" roll over without a reload, and
+ * at once when the app comes back to the front: a phone stops timers while it's in the background.
+ */
 export function useMinuteClock(): Date {
   const [clock, setClock] = useState(() => new Date());
   useEffect(() => {
-    const t = window.setInterval(() => setClock(new Date()), 60_000);
-    return () => window.clearInterval(t);
+    const tick = () => setClock(new Date());
+    const onVisible = () => { if (document.visibilityState === "visible") tick(); };
+    const t = window.setInterval(tick, 60_000);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
   return clock;
 }

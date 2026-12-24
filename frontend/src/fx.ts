@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
+import { useMinuteClock } from "./clock";
+import { useConnection } from "./connection";
 import { fmtMoney } from "./currencies";
 import { fmtDayLabel, isoDate, parseDate } from "./plan";
 import type { TripDetail } from "./types";
@@ -49,8 +51,11 @@ export type Basis =
    * Frankfurt, which is already the next morning in Tokyo.
    */
   | { kind: "day"; date: string; rateDate: string; provisional?: boolean }
-  /** Dated today or later: today's rate, which is the right one rather than a fallback. */
-  | { kind: "today" }
+  /**
+   * Dated today or later: today's rate, which is the right one rather than a fallback. `ahead`: after
+   * today, so it goes on moving with the rate until that day, and the note under a total counts it.
+   */
+  | { kind: "today"; ahead?: boolean }
   /**
    * Should have had its own day's rate but got today's. `code` is the currency without day rates.
    * "pending": its day's rate is being fetched right now, so today's stands in for a moment.
@@ -74,10 +79,12 @@ export function validDate(s: string | null | undefined): string | null {
 }
 
 /**
- * The day an amount counts as spent on. An expense carries it. A booking only knows the day it
- * starts (check-in, departure) — nothing records when it was paid for — so that is its day.
+ * The day whose rate an amount is converted at. An expense's is its own date. A booking's is the day
+ * it was paid ("Paid on" in its card), and until that's filled in, the day it starts (check-in,
+ * departure). Only the rate: everywhere else a booking stays on its own dates.
  */
-export const fxDate = (item: { date: string | null }) => validDate(item.date);
+export const fxDate = (item: { date: string | null; paid_date?: string | null }) =>
+  validDate(item.paid_date) ?? validDate(item.date);
 
 const code = (c: string | null | undefined) => (c || "").trim().toUpperCase();
 
@@ -88,7 +95,7 @@ export function convert(book: RateBook, amount: number, currency: string, date: 
   const atToday = (basis: Basis): Converted =>
     latest ? { value: amount / latest, basis } : { value: null, basis: { kind: book.ready ? "none" : "pending" } };
   if (!date) return atToday({ kind: "approx", why: "undated" });
-  if (date >= book.today) return atToday({ kind: "today" });
+  if (date >= book.today) return atToday({ kind: "today", ahead: date > book.today });
   const history = book.data?.history;
   const day = history?.days[date];
   const rate = day?.rates[cur];
@@ -107,6 +114,17 @@ export function convert(book: RateBook, amount: number, currency: string, date: 
   return atToday({ kind: "approx", why: "unavailable" });
 }
 
+/**
+ * An amount in a currency other than home, at its own day's rate: what a budget in that currency is
+ * compared with. Null when there's no rate for it.
+ */
+export function convertTo(book: RateBook, target: string, amount: number, currency: string, date: string | null): number | null {
+  if (code(currency) === code(target)) return amount;
+  const value = convert(book, amount, currency, date).value;
+  const unit = convert(book, 1, target, date).value;
+  return value != null && unit ? value / unit : null;
+}
+
 /** A running total that remembers what it couldn't convert exactly, for the line under it. */
 export class HomeTotal {
   value = 0;
@@ -118,6 +136,7 @@ export class HomeTotal {
   tooOld = 0;
   unavailable = 0;
   dayRated = 0;
+  ahead = 0;
   notOutYet = 0;
   noDayRate = new Set<string>();
   uncounted = new Map<string, number>();
@@ -134,6 +153,7 @@ export class HomeTotal {
       this.dayRated++;
       if (c.basis.provisional) this.notOutYet++;
     }
+    if (c.basis.kind === "today" && c.basis.ahead) this.ahead++;
     if (c.basis.kind === "approx") {
       if (c.basis.why === "undated") this.undated++;
       else if (c.basis.why === "too-old") this.tooOld++;
@@ -145,24 +165,42 @@ export class HomeTotal {
   }
 }
 
+/**
+ * The rates a total used, for the heading over it: "at each day's exchange rate". Empty while they
+ * load, and when nothing was converted, so a heading only names rates where it's true. The amounts
+ * among day-rated ones that got today's instead are counted by approxNote.
+ */
+export function ratesUsed(t: HomeTotal, book: RateBook): string {
+  if (book.loading || !t.converted) return "";
+  return t.dayRated ? "at each day's exchange rate" : "at today's rate";
+}
+
 /** "≈ …" under a total, or null when every amount used the rate it should have. */
 export function approxNote(t: HomeTotal, book: RateBook): string | null {
   if (book.loading) return null; // a date added a moment ago hasn't had its rate fetched yet
-  if (book.data?.history?.status === "unsupported_base" && t.noDayRate.has(book.home)) {
-    return `≈ No day rates are published for ${book.home}, so everything is at today's rate.`;
-  }
-  if (t.unavailable > 0 && t.dayRated === 0) {
-    return "≈ Day rates couldn't be fetched right now, so everything is at today's rate.";
-  }
-  const parts: string[] = [];
-  if (t.undated) parts.push(`${t.undated} without a date`);
-  if (t.tooOld) parts.push(`${t.tooOld} from over ${DAY_RATE_YEARS} years ago (day rates go back ${DAY_RATE_YEARS} years)`);
-  const codes = [...t.noDayRate].sort();
-  if (codes.length) parts.push(`${codes.join(", ")} (no day rates published)`);
-  if (t.unavailable) parts.push(`${t.unavailable} whose day rate couldn't be fetched`);
   const notes: string[] = [];
-  if (parts.length) notes.push(`At today's rate: ${parts.join("; ")}.`);
-  if (t.notOutYet) notes.push(`${t.notOutYet} at the latest published rate, as none is out for their day yet.`);
+  if (book.data?.history?.status === "unsupported_base" && t.noDayRate.has(book.home)) {
+    notes.push(`No day rates are published for ${book.home}, so everything is at today's rate.`);
+  } else if (t.unavailable > 0 && t.dayRated === 0) {
+    notes.push("Day rates couldn't be fetched right now, so everything is at today's rate.");
+  } else {
+    const parts: string[] = [];
+    // Only beside day-rated ones: with none, the heading already says it's all at today's rate.
+    if (t.ahead && t.dayRated) parts.push(t.ahead === 1 ? "1 for a day still ahead" : `${t.ahead} for days still ahead`);
+    if (t.undated) parts.push(`${t.undated} without a date`);
+    if (t.tooOld) parts.push(`${t.tooOld} from over ${DAY_RATE_YEARS} years ago (day rates go back ${DAY_RATE_YEARS} years)`);
+    const codes = [...t.noDayRate].sort();
+    if (codes.length) parts.push(`${codes.join(", ")} (no day rates published)`);
+    if (t.unavailable) parts.push(`${t.unavailable} whose day rate couldn't be fetched`);
+    if (parts.length) notes.push(`At today's rate: ${parts.join("; ")}.`);
+    if (t.notOutYet) notes.push(`${t.notOutYet} at the latest published rate, as none is out for their day yet.`);
+  }
+  // While its source is down the server goes on answering with the last one it had, up to a week old.
+  // A day or two behind is normal, since the source updates once a day.
+  const asOf = book.data?.latest?.as_of?.slice(0, 10);
+  if (asOf && t.converted > t.dayRated && Date.parse(book.today) - Date.parse(asOf) > 2 * 86_400_000) {
+    notes.push(`Today's rate is from ${fmtDayLabel(asOf)}: a newer one couldn't be fetched.`);
+  }
   return notes.length ? `≈ ${notes.join(" ")}` : null;
 }
 
@@ -218,10 +256,12 @@ export function fxNeeds(detail: TripDetail, home: string, today: string) {
     ...detail.expenses.map((e) => ({ currency: e.currency, date: fxDate(e) })),
     ...detail.bookings.filter((b) => b.cost != null).map((b) => ({ currency: b.currency, date: fxDate(b) })),
   ];
+  // A budget in another currency is compared in that currency, so it needs that one's rate on each day too.
+  const budget = detail.trip.budget ? code(detail.trip.currency) : home;
   for (const it of items) {
-    const cur = code(it.currency);
-    if (!/^[A-Z]{3}$/.test(cur) || cur === home || !it.date || it.date >= today) continue;
-    symbols.add(cur);
+    const need = [code(it.currency), budget].filter((c) => c !== home && /^[A-Z]{3}$/.test(c));
+    if (!need.length || !it.date || it.date >= today) continue;
+    need.forEach((c) => symbols.add(c));
     dates.add(it.date);
   }
   // Past the server's cap the whole request would be refused; the newest days matter most.
@@ -232,8 +272,9 @@ export function fxNeeds(detail: TripDetail, home: string, today: string) {
 // same thing) paints numbers at once instead of after a round trip. Memory only, on purpose:
 // which days you spent money on, and in what currency, is never written to the device, and it
 // is gone when the tab closes. (The rates themselves are public; nothing here is per account.)
-// An answer with rates missing (a source down) is kept only briefly, so the next visit asks
-// again: kept for the full ten minutes, it went on undercounting after the rates came back.
+// An answer with rates missing (a source down) is kept only briefly, so the next visit, or the
+// next minute with the page open, asks again: kept for the full ten minutes, it went on
+// undercounting after the rates came back.
 const memo = new Map<string, { at: number; ms: number; data: FxResponse }>();
 const MEMO_MS = 10 * 60_000;
 const MEMO_DEGRADED_MS = 30_000;
@@ -264,8 +305,16 @@ function fetchRates(key: string, home: string, symbols: string[], dates: string[
 /** `key`: the last request settled, answered or failed (a failure keeps the older answer). */
 type Held = { key: string; data: FxResponse | null; asked: ReadonlySet<string>; loading: boolean };
 
+/**
+ * The rates this trip needs. An answer that has run out (ten minutes, or half a minute for one with
+ * rates missing) is asked for again within the minute while the page is in front and online, and at
+ * once when it comes back to the front or online. So rates that were missing appear when their source
+ * is back, and a day that ended with the page open gets its own rate.
+ */
 export function useRateBook(home: string, detail: TripDetail): RateBook {
-  const today = isoDate(new Date());
+  const clock = useMinuteClock();
+  const { offline } = useConnection();
+  const today = isoDate(clock);
   const { symbols, dates } = useMemo(() => fxNeeds(detail, home, today), [detail, home, today]);
   const key = `${home}|${symbols.join(",")}|${dates.join(",")}`;
   const fresh = (hit?: { at: number; ms: number }) => !!hit && Date.now() - hit.at < hit.ms;
@@ -277,18 +326,21 @@ export function useRateBook(home: string, detail: TripDetail): RateBook {
 
   useEffect(() => {
     const hit = memo.get(key);
-    if (hit && fresh(hit)) {
-      setHeld({ key, data: hit.data, asked: new Set(symbols), loading: false });
-      return;
-    }
+    const show = (data: FxResponse) => setHeld((h) =>
+      h.key === key && h.data === data && !h.loading ? h : { key, data, asked: new Set(symbols), loading: false });
+    if (hit && fresh(hit)) { show(hit.data); return; }
+    // Asking again, for what's on screen: only where it can be seen and can get through, and quietly
+    // (nothing says "loading", and a failure leaves things as they are until the next minute).
+    const again = held.key === key && !held.loading;
+    if (again && (offline || document.visibilityState !== "visible")) return;
     let live = true;
     // Keep showing the numbers we have while the new ones load.
-    setHeld((h) => ({ ...h, loading: true }));
+    if (!again) setHeld((h) => ({ ...h, loading: true }));
     fetchRates(key, home, symbols, dates)
-      .then((data) => { if (live) setHeld({ key, data, asked: new Set(symbols), loading: false }); })
+      .then((data) => { if (live) show(data); })
       .catch(() => { if (live) setHeld((h) => ({ ...h, key, loading: false })); });
     return () => { live = false; };
-  }, [key]); // `key` covers home, symbols and dates
+  }, [key, clock, offline]); // `key` covers home, symbols and dates
 
   // A date or currency added a moment ago is loading from this render on, not from the effect's:
   // otherwise the frame in between calls its day rate "couldn't be fetched".

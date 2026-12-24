@@ -53,7 +53,7 @@ point them at your own server.
 | **Build it by hand too** | The plan isn't take-it-or-leave-it: edit mode lets you drag places onto a day, reorder stops, retime the day around them, move a day to another date, and add days the generator never made. Hand-built plans get reviewed the same way. |
 | **A chat per day** | Ask for a change to one day and it proposes a rewrite you accept or discard. It cannot invent a place: if it needs somewhere new it may only reply with search queries, which the server runs against Google Places — the model picks the search, Google picks the places, and the server rebuilds every field from its own record. |
 | **Multi-city trips** | A trip is an ordered list of legs (city + date range). One-way, round-trip and multi-city all work, and each leg carries how you get around that city. |
-| **Money** | Log expenses in any currency (trip-local ones suggested first), booking costs included automatically, each converted to **your home currency** at the exchange rate of its own day and tracked against the budget — with the list grouped into one card per day. |
+| **Money** | Log expenses in any currency (trip-local ones suggested first), booking costs included automatically, each converted to **your home currency** at the exchange rate of the day it was paid, and tracked against the budget — with the list grouped into one card per day. |
 | **Import** | Paste a planning conversation (Claude / ChatGPT / any language, Hebrew included) and the LLM extracts destinations, dates, places, budget and todos. Paste a Google Maps list link and the places come in with your own notes attached. Nothing is invented. |
 | **BYO LLM** | Anthropic, OpenAI, Google Gemini or OpenRouter. Keys are per-user, stored only in the app's SQLite DB on your server, and used server-side. Profile tracks token spend against a monthly budget you set. |
 | **Multi-user & sharing** | The first account created becomes the admin; anyone else can sign up but needs admin approval. Each user brings their own LLM key/budget/prompt. On the **Sharing** page, a shared room holds one or more trips and the people you invite — invite someone to a room and they get access to everything in it. |
@@ -100,9 +100,10 @@ Agoda searches, pre-filled with each city and your leg dates.
 
 ![Expense summary by category and city](docs/screenshots/expenses-desktop.png)
 
-Every expense is converted at the exchange rate of the day it was spent (European Central
-Bank reference rates, see [Exchange rates](#exchange-rates)), split by category and by city,
-and counted against the budget. The list underneath is one card per day of the trip — the day's
+Every expense is converted at the exchange rate of the day it was spent, and every booking at
+the rate of the day it was paid, once you fill that in (European Central Bank reference rates,
+see [Exchange rates](#exchange-rates)), split by category and by city, and counted against the
+budget. The list underneath is one card per day of the trip — the day's
 number, its date, what it came to, and a bar of where the money went:
 
 ![Expenses grouped into one card per day](docs/screenshots/expenses-days-desktop.png)
@@ -295,12 +296,14 @@ Sessions are plain server-side tokens in an httpOnly cookie (no JWT, no third-pa
 
 Each expense is converted to your home currency at the European Central Bank reference rate of
 the day it was spent, from [Frankfurter](https://frankfurter.dev). A weekend or bank holiday uses
-the last business day before it, and a booking counts on its check-in or departure date, since
-nothing records when it was paid. Today's rate, from [open.er-api.com](https://open.er-api.com),
-covers amounts dated today or later, undated ones, ones more than 10 years old, and currencies
-the ECB doesn't publish (TWD, VND, AED and others); the Expenses page says which amounts used it.
+the last business day before it. A booking uses the day under "Paid on" in its card, or its
+check-in or departure day while that's empty. Today's rate, from
+[open.er-api.com](https://open.er-api.com), covers amounts dated today or later, undated ones, ones
+more than 10 years old, and currencies the ECB doesn't publish (TWD, VND, AED and others); Expenses
+and Bookings say which amounts used it. A budget is compared in the trip's own currency, so a budget
+in yen is used up when the yen are, whatever the rate does afterwards.
 Both are cached in SQLite: a published day rate for good (table `fx_history`), today's rates for
-12 h. The server sends only your home currency and date ranges, never amounts or what they were for.
+12 h, or for up to a week while their source is down. The server sends only your home currency and date ranges, never amounts or what they were for.
 
 Either source can be replaced, for example by your own Frankfurter instance. Both variables are
 optional; set them on the container (see `docker-compose.yml` and `.env.example`):

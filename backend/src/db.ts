@@ -255,6 +255,9 @@ addColumn("places", "photo_ref TEXT DEFAULT ''");
 addColumn("places", "source TEXT DEFAULT 'user'");
 addColumn("todos", "source TEXT DEFAULT 'user'");
 addColumn("bookings", "source TEXT DEFAULT 'user'");
+// The day a booking was paid, when the person says: it only picks the exchange rate (fxDate in
+// frontend/src/fx.ts). NULL means unknown, and the rate is then the check-in or departure day's.
+addColumn("bookings", "paid_date TEXT");
 addColumn("users", "llm_provider TEXT");
 addColumn("users", "llm_api_key TEXT");
 addColumn("users", "llm_model TEXT");

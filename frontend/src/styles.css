@@ -754,6 +754,8 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
 .row.spread { justify-content: space-between; }
 .row.wrap { flex-wrap: wrap; align-items: flex-end; }
 .row.wrap label.block { flex: 1; min-width: 140px; }
+/* An amount and its currency are two fields: beside a third on a phone, the currency was cut off. */
+.row.wrap label.block:has(> .amount-row) { min-width: 240px; }
 /* An email address is one long word: it breaks, rather than push its card or the buttons beside
    it off a phone. */
 .bcard-body .row.spread > span, .autocomplete li, .notif-list li, .user-head strong { overflow-wrap: anywhere; }

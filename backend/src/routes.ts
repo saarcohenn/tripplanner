@@ -328,7 +328,11 @@ api.put("/trips/:id/room", wrap((req, res) => {
 }));
 
 // ---------- generic child-collection CRUD (legs, places, todos, bookings) ----------
-type ChildSpec = { table: string; fields: string[]; affectsPlan: boolean };
+type ChildSpec = {
+  table: string; fields: string[]; affectsPlan: boolean;
+  /** Fields the planner is never told (bundleText in prompts.ts): editing only these leaves the plan up to date. */
+  planIgnores?: string[];
+};
 /** Fields normalised through hhmm() on the way in, so a bad clock value lands as blank. */
 const TIME_FIELDS = new Set(["arrive_time", "depart_time"]);
 const cellValue = (col: string, v: unknown) => {
@@ -347,7 +351,8 @@ const children: Record<string, ChildSpec> = {
   places: { table: "places", fields: ["leg_id", "name", "category", "lat", "lng", "duration_min", "priority", "status", "notes", "gmaps_url", "google_place_id", "photo_ref"], affectsPlan: true },
   todos: { table: "todos", fields: ["text", "category", "due_date", "done"], affectsPlan: false },
   expenses: { table: "expenses", fields: ["leg_id", "category", "title", "amount", "currency", "date", "notes"], affectsPlan: false },
-  bookings: { table: "bookings", fields: ["leg_id", "kind", "title", "ref", "url", "date", "end_date", "cost", "currency", "notes"], affectsPlan: true },
+  bookings: { table: "bookings", fields: ["leg_id", "kind", "title", "ref", "url", "date", "end_date", "cost", "currency", "paid_date", "notes"], affectsPlan: true,
+    planIgnores: ["leg_id", "ref", "url", "cost", "currency", "paid_date"] },
 };
 
 for (const [name, spec] of Object.entries(children)) {
@@ -377,7 +382,7 @@ for (const [name, spec] of Object.entries(children)) {
     if (cols.length) {
       db.prepare(`UPDATE ${spec.table} SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`)
         .run(...cols.map((c) => cellValue(c, req.body[c])), id);
-      if (spec.affectsPlan) bumpPlanVersion(row.trip_id);
+      if (spec.affectsPlan && cols.some((c) => !spec.planIgnores?.includes(c))) bumpPlanVersion(row.trip_id);
     }
     res.json(db.prepare(`SELECT * FROM ${spec.table} WHERE id = ?`).get(id));
   }));
@@ -1540,11 +1545,12 @@ api.post(`/trips/:id/places/import`, wrap(once((req, res) => {
  * GET /fx/ILS → today's rates, { base, rates, cached? }; 502 when they can't be had (unchanged).
  * GET /fx/ILS?dates=2026-12-05,2026-12-06&symbols=JPY,KRW → also each date's rates, and never fails
  *   as a whole: { base, rates | null, latest: { status, as_of },
- *   history: { status, days, missing, too_old } }. `too_old` lists the missing dates more than ten
+ *   history: { status, days, missing, too_old } }. `as_of` is when today's source last updated its
+ *   rates: days ago, if it has been down since. `too_old` lists the missing dates more than ten
  *   years back, which are never fetched. A day in `days` is { rate_date, rates }, plus
- *   provisional: true while its own fixing may still be published. One call covers a whole trip;
- *   the Expenses and Bookings tabs make exactly one. Upstream requests count against this
- *   account's per-minute budget.
+ *   provisional: true while its own fixing may still be published. One call covers a whole trip:
+ *   Expenses and Bookings share it, and make it again while open once it has run out (useRateBook in
+ *   frontend/src/fx.ts). Upstream requests count against this account's per-minute budget.
  */
 api.get("/fx/:base", wrap(async (req, res) => {
   const base = String(req.params.base).toUpperCase();

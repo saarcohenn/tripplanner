@@ -13,7 +13,7 @@ import DonutChart, { type Slice } from "./DonutChart";
 import RankedBars from "./RankedBars";
 import { fmtMoney } from "../currencies";
 import { emptied } from "../forms";
-import { approxNote, convert, fxDate, HomeTotal, notCounted, rowHint, uncountedNote, useRateBook } from "../fx";
+import { approxNote, convert, convertTo, fxDate, HomeTotal, notCounted, ratesUsed, rowHint, uncountedNote, useRateBook } from "../fx";
 import { fmtDayLabel, tripDates } from "../plan";
 
 const CATS = ["flights", "food", "transport", "lodging", "activities", "shopping", "other"] as const;
@@ -186,16 +186,20 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
     count(BOOKING_KIND_CAT[b.kind] || "other", b.leg_id, all.add(bookHome.get(b.id)!, b.cost as number, b.currency));
   }
   const grandTotal = all.value;
-  // A budget is a target, not a purchase, so it is held at today's rate.
-  const budget = trip.budget ? convert(book, trip.budget, trip.currency || home, book.today) : null;
-  const budgetHome = budget?.value ?? 0;
-  // The heading names the rate basis once it's known, and only where true: with no amount at its
-  // own day's rate (day rates down, or none published for this home currency), it's today's. With
-  // nothing converted, the budget included (no expenses yet, or all in the home currency), no
-  // rate is named at all.
-  const converted = all.converted > 0 || (budget?.value != null && budget.basis.kind !== "same");
-  const basis = book.loading || !converted ? ""
-    : all.dayRated > 0 ? ", at each day's exchange rate" : ", at today's rate";
+  // What's been spent of the budget, in the budget's own currency and each amount at its own day's
+  // rate. So a yen budget is used up when the yen are, whatever the yen does afterwards, and everyone
+  // on the trip sees the same share of it, whatever their home currency.
+  const budget = trip.budget || 0;
+  const budgetCur = trip.currency || home;
+  let used = 0, someUnknown = false;
+  function use(amount: number, currency: string, date: string | null) {
+    const v = convertTo(book, budgetCur, amount, currency, date);
+    if (v == null) someUnknown = true; else used += v;
+  }
+  for (const e of expenses) use(e.amount, e.currency, fxDate(e));
+  for (const b of priced) use(b.cost as number, b.currency, fxDate(b));
+  const over = book.ready ? Math.round(used - budget) : 0; // in whole units, as shown: never "₪0 over!"
+  const rates = ratesUsed(all, book);
   const approx = approxNote(all, book);
   const uncounted = uncountedNote(all, book);
   // The ring's identity order is the canonical category order, stable as amounts change,
@@ -366,7 +370,7 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
 
   return (
     <div className="pad wide">
-      <h2>Summary <span className="hint">— in {home}{basis}</span></h2>
+      <h2>Summary <span className="hint">— in {home}{rates && `, ${rates}`}</span></h2>
       <div className="exp-summary">
         <div className="exp-stat">
           <div className="exp-num" aria-busy={!ready}>{ready ? fmtMoney(grandTotal, home) : "…"}</div>
@@ -374,18 +378,17 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
           {approx && <div className="hint exp-fx-note">{approx}</div>}
           {uncounted && <div className="alert small icon-line exp-fx-note"><TriangleAlert size={12} /> {uncounted}</div>}
         </div>
-        {budgetHome > 0 && (
+        {budget > 0 && (
           <div className="exp-stat grow">
             <div className="budget-bar">
               <div
-                className={`budget-fill ${ready && grandTotal > budgetHome ? "over" : ""}`}
-                style={{ width: `${ready ? Math.min(100, (grandTotal / budgetHome) * 100) : 0}%` }}
+                className={`budget-fill ${over > 0 ? "over" : ""}`}
+                style={{ width: `${ready ? Math.min(100, (used / budget) * 100) : 0}%` }}
               />
             </div>
             <div className="hint">
-              {uncounted && "at least "}{ready ? ((grandTotal / budgetHome) * 100).toFixed(0) : "…"}% of {fmtMoney(budgetHome, home)} budget
-              {trip.currency !== home && ` (${trip.budget} ${trip.currency})`}
-              {ready && grandTotal > budgetHome && <strong className="over-text"> — {fmtMoney(grandTotal - budgetHome, home)} over!</strong>}
+              {ready && someUnknown && "at least "}{ready ? ((used / budget) * 100).toFixed(0) : "…"}% of {fmtMoney(budget, budgetCur)} budget
+              {over > 0 && <strong className="over-text"> — {fmtMoney(over, budgetCur)} over!</strong>}
             </div>
           </div>
         )}
@@ -570,7 +573,8 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
         The summary converts everything to your home currency ({home}), set in Profile → Money, at the
         exchange rate of the day it was paid: European Central Bank reference rates, so a weekend or bank
         holiday uses the last business day before it. Today's, upcoming and undated amounts use today's
-        rate, and a booking counts on its check-in or departure date.
+        rate. A booking uses the rate of the day under "Paid on" in Bookings, or of its check-in or
+        departure day if that's empty.
       </p>
     </div>
   );

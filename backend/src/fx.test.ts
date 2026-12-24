@@ -284,9 +284,9 @@ test("future dates are missing without asking; a dead upstream is 'unavailable',
   calls = [];
   assert.equal((await fx.getHistory("ILS", ["2026-01-15"], ["JPY"])).status, "unavailable");
   assert.equal(calls.length, 0);
-  // A minute on it's asked again. A page whose answer had rates missing asks again on its next
-  // visit once 30 s have passed, so with the old 5 min here, day rates stayed off for over 5 min
-  // after the source was back.
+  // A minute on it's asked again. A page whose answer had rates missing asks again every minute
+  // it's open, so with the old 5 min here, day rates stayed off for over 5 min after the source
+  // was back.
   mock.timers.enable({ apis: ["Date"], now: Date.now() + 61_000 });
   try {
     const back = await fx.getHistory("ILS", ["2026-01-15"], ["JPY"]);
@@ -390,5 +390,31 @@ test("an FX_*_URL that isn't http(s) turns that source off, logs one error, and 
     process.env.FX_LATEST_URL = saved.latest;
     console.error = saved.error;
     globalThis.fetch = saved.fetch;
+  }
+});
+
+test("today's rates: with their source down, the last ones kept stand in for up to a week", async () => {
+  const { setSetting } = await import("./db.js");
+  const keep = (hours: number) =>
+    setSetting("fx_CHF", JSON.stringify({ ts: Date.now() - hours * 3600_000, rates: { ILS: 3.9 }, as_of: "2026-12-01T00:00:00.000Z" }));
+  // Two days on, so no pause from the tests above is left.
+  mock.timers.enable({ apis: ["Date"], now: Date.now() + 48 * 3600_000 });
+  mock.method(console, "warn", () => {}); // it says once that the source is down
+  down = true;
+  try {
+    keep(13);
+    const old = await fx.getLatest("CHF", "lena");
+    assert.deepEqual([old.rates.ILS, old.as_of], [3.9, "2026-12-01T00:00:00.000Z"]);
+    keep(8 * 24);
+    await assert.rejects(fx.getLatest("CHF", "lena"), (e: Error & { status?: number }) => e.status === 502);
+    // Back, and past the minute's pause: asked again, not served from the old answer.
+    down = false;
+    keep(13);
+    mock.timers.tick(61_000);
+    assert.equal((await fx.getLatest("CHF", "lena")).rates.JPY, 41.6);
+  } finally {
+    down = false;
+    mock.timers.reset();
+    mock.restoreAll();
   }
 });
