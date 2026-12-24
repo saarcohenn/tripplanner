@@ -18,6 +18,9 @@ import { useSyncExternalStore } from "react";
  */
 export type Connection = {
   offline: boolean;
+  /** While offline: the status something answered with in TripPlanner's place (302 for any
+   *  redirect), null if nothing did. */
+  status: number | null;
   copyFrom: number | null;
   /** Bumped when something that needs the network was tried while it can't work: nothing sent. */
   nudge: number;
@@ -30,7 +33,7 @@ export type Connection = {
 /** What a read from the copy shows, for the age the notice states (ReadOpts.shows in api.ts). */
 export type Shown = "trip" | "list";
 
-let state: Connection = { offline: false, copyFrom: null, nudge: 0, unsure: 0, addedBefore: 0 };
+let state: Connection = { offline: false, status: null, copyFrom: null, nudge: 0, unsure: 0, addedBefore: 0 };
 // When the copies of what's on screen were saved. Who is signed in, the app's start-up check and a
 // day's or place's read come from the copy too, but they aren't what the notice dates: the oldest
 // of everything read used to make a trip saved just now say "saved 3 days ago" after a look at an
@@ -43,6 +46,12 @@ function set(next: Partial<Connection>) {
   listeners.forEach((l) => l());
 }
 
+/** Whether a plain 400 was traced to this site's cookies (probeServer). */
+let cookies400 = false;
+/** Why, as far as it's known: a failure that can't say (an older worker's copy) leaves it as it was. */
+const known = (status?: number | null) =>
+  status === undefined ? state.status : status === 400 && cookies400 ? 431 : status;
+
 export const connection = {
   get: () => state,
   subscribe(l: () => void) {
@@ -50,11 +59,14 @@ export const connection = {
     return () => { listeners.delete(l); };
   },
   /** An answer from TripPlanner itself, even an error: the network works. The copy stays. */
-  live() { if (state.offline) set({ offline: false }); },
+  live() {
+    cookies400 = false;
+    if (state.offline) set({ offline: false, status: null });
+  },
   /** An answer from the copy saved at `savedAt` (only given when the network failed or crawled). */
-  copy(savedAt: number, shows?: Shown) {
+  copy(savedAt: number, shows?: Shown, status?: number | null) {
     if (shows) ages = { ...ages, [shows]: savedAt };
-    set({ offline: true, copyFrom: ages.trip ?? ages.list ?? state.copyFrom ?? savedAt });
+    set({ offline: true, status: known(status), copyFrom: ages.trip ?? ages.list ?? state.copyFrom ?? savedAt });
   },
   /** The trip now open has no copy on this phone: the notice dates the trip list's instead. */
   tripNotKept() {
@@ -62,8 +74,11 @@ export const connection = {
     ages = { list: ages.list };
     if (ages.list != null) set({ copyFrom: ages.list });
   },
-  /** No answer from TripPlanner: the fetch failed, something else answered, or no copy was kept. */
-  unreachable() { if (!state.offline) set({ offline: true }); },
+  /** No answer from TripPlanner: something else answered (its status), or nothing did (null). */
+  unreachable(status?: number | null) {
+    const next = known(status);
+    if (!state.offline || state.status !== next) set({ offline: true, status: next });
+  },
   /** The trip list, the open trip and who is signed in were just read live: nothing is a copy. */
   fresh() {
     ages = {};
@@ -81,6 +96,26 @@ export function useConnection(): Connection {
   return useSyncExternalStore(connection.subscribe, connection.get);
 }
 
+/**
+ * What stands between this phone and TripPlanner, for the words people see.
+ * - "offline": nothing answered. No signal, or a server that is off with nothing in front of it.
+ * - "down": something in front of TripPlanner answered with an error, so the phone is online: a
+ *   proxy's 502 while the server restarts, a tunnel's 530, a bare 404 while a container is replaced.
+ * - "gate": a sign-in or block page (401, 403, 407), or some other page altogether. A page load
+ *   shows it (shownAsIs in sw.js), so reloading is what helps; asking again never does.
+ * - "cookies": a 431. The request's headers are too big, and only this site's cookies can be. They
+ *   come from something else at the same address (TripPlanner's own is 70 bytes), and nothing but
+ *   clearing them helps: the page can't see or drop cookies a server marked HttpOnly.
+ */
+export type Blocker = "offline" | "down" | "gate" | "cookies";
+/** The status to report for an answer that isn't TripPlanner's: a redirect that wasn't followed has none. */
+export const statusOf = (res: Response) => res.status || 302;
+export function blocker({ status }: Pick<Connection, "status">): Blocker {
+  if (status == null) return "offline";
+  if (status === 431) return "cookies";
+  return status < 400 || [401, 403, 407].includes(status) ? "gate" : "down";
+}
+
 /** Plan and Overview take no edits: offline, or showing the copy (see Connection). */
 export function readOnly(c: Connection = state): boolean {
   return c.offline || c.copyFrom != null;
@@ -90,7 +125,8 @@ export function readOnly(c: Connection = state): boolean {
  * Thrown by api.ts when a request couldn't reach TripPlanner. The message is the one people see.
  * `sent`: true for a change that went out with no answer back, which the server may still have
  * saved (a reply lost on one bar); false for one refused before sending because the app knew it was
- * offline, the only one of which "nothing changed" is true; not set for a read.
+ * offline, or turned away before it got to TripPlanner (a sign-in page, a 431): only of those is
+ * "nothing changed" true; not set for a read.
  */
 export class OfflineError extends Error {
   readonly offline = true;
@@ -131,13 +167,20 @@ export function probeServer(): Promise<boolean> {
   return (probing ??= (async () => {
     const stop = new AbortController();
     const timer = window.setTimeout(() => stop.abort(), 5000);
+    const ask = (init?: RequestInit) =>
+      fetch("/api/health", { cache: "no-store", redirect: "manual", signal: stop.signal, ...init });
     try {
-      const res = await fetch("/api/health", { cache: "no-store", signal: stop.signal });
+      const res = await ask();
       const up = res.ok && isJson(res);
-      if (up) connection.live(); else connection.unreachable();
-      return up;
+      if (up) { connection.live(); return true; }
+      // nginx refuses oversized cookies with a plain 400, which could mean much else. The same
+      // question without cookies tells: if that one gets past, it's the cookies.
+      cookies400 = res.status === 400
+        && await ask({ credentials: "omit" }).then((r) => r.status !== 400, () => false);
+      connection.unreachable(statusOf(res));
+      return false;
     } catch {
-      connection.unreachable();
+      connection.unreachable(null);
       return false;
     } finally {
       window.clearTimeout(timer);

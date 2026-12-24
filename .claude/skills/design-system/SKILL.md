@@ -42,9 +42,9 @@ The look is a printed itinerary: paper, ink, and one highlighter marking *now*.
   the only difference between two states (the pair is indistinguishable for the most common
   colour blindness).
 - **Offline is a state, not an error.** The offline notice (`.banner.offline`) wears the busy
-  banner's ink tint with a cloud icon and the word "Offline": never stamp red (nothing is
-  wrong with the trip) and never amber (it isn't "now"). Its second line is where every
-  control that can't work offline says why.
+  banner's ink tint with a cloud icon and a word for what's in the way ("Offline", "Server
+  down", "Blocked"): never stamp red (nothing is wrong with the trip) and never amber (it isn't
+  "now"). Its second line is where every control that can't work offline says why.
 - **`--good`** is for a quiet "saved / done" confirmation only. Don't use it for status
   scales.
 - **Charts and map pins** use `--series-1…6` plus `--series-other`, and only there. The set

@@ -44,6 +44,7 @@ const BOOT_WAIT_MS = 3000;
 
 let generation = 0; // bumped by every wipe: a response that set out before it is never stored
 let weakUntil = 0;  // after a failed or slow read, start-up reads use the copy at once for a while
+let instead = "none"; // what answered in TripPlanner's place then: its HTTP status, "none" if nothing did
 
 /** The key a read's copy is kept under: its path, plus the day for a day's review. Null if none. */
 function copyKey(url) {
@@ -234,7 +235,10 @@ async function openPage(event, appPage) {
   const reset = new URL(event.request.url).searchParams.has("reset");
   const res = await settle(network, cached && !reset ? BOOT_WAIT_MS : Infinity);
   if (res && (!cached || shownAsIs(res))) return res;
-  if (cached) weakUntil = Date.now() + 30_000; // and the start-up reads that follow use the copy at once
+  if (cached) { // and the start-up reads that follow use the copy at once, and say why
+    weakUntil = Date.now() + 30_000;
+    instead = res ? `${res.status}` : "none";
+  }
   return cached || res || Response.error();
 }
 
@@ -303,16 +307,27 @@ async function networkFirst(event, key) {
   // so a refresh right after an app start served from the copy would sit through both on one bar.
   const network = fetch(req, { cache: "no-store" })
     .then((res) => (etag && res.status === 304 ? unchanged(key, held, gen, sent) : keep(key, res, gen, sent)));
-  event.waitUntil(network.then(() => {}, () => {})); // a late answer still refreshes the copy
-
   const boot = event.request.headers.has("x-tp-boot");
-  const live = await settle(network, boot ? (Date.now() < weakUntil ? 0 : BOOT_WAIT_MS) : Infinity);
+  const weak = boot && Date.now() < weakUntil;
+  // Until this read fails too, the page load or read that failed just before it says why.
+  let why = weak ? instead : "none";
+  // A late answer still refreshes the copy.
+  event.waitUntil(network.then(() => {}, (e) => { why = `${e.status || "none"}`; }));
+  const live = await settle(network, boot ? (weak ? 0 : BOOT_WAIT_MS) : Infinity);
   if (live) { weakUntil = 0; return live; }
 
   weakUntil = Date.now() + 30_000;
+  instead = why;
   const copy = await caches.match(key, { cacheName: DATA });
-  if (copy) return copy; // stamped x-tp-copy / x-tp-saved-at when it was stored
-  try { return await network; } catch { return offlineReply(); }
+  if (copy) return saying(why, copy); // stamped x-tp-copy / x-tp-saved-at when it was stored
+  try { return await network; } catch { return saying(why, offlineReply()); }
+}
+
+/** What the page gets in TripPlanner's place, with what had answered instead, so the notice can say why. */
+async function saying(why, res) {
+  const headers = new Headers(res.headers);
+  headers.set("x-tp-instead", why);
+  return new Response(await res.text(), { status: res.status, headers });
 }
 
 /** The response, or null if it failed or is still pending after `ms`. */
@@ -332,7 +347,10 @@ async function keep(key, res, gen, sent) {
   // — a proxy's 502 page while the server restarts, a captive portal's 511 or login page, an auth
   // proxy's HTML 401, any redirect — means the server wasn't reached: the page gets the copy, and
   // nothing is wiped or overwritten.
-  if (res.redirected || !isJson(res)) throw new Error("not the TripPlanner API");
+  if (res.redirected || !isJson(res)) {
+    // A redirect the page asked not to follow has no status of its own.
+    throw Object.assign(new Error("not the TripPlanner API"), { status: res.status || 302 });
+  }
   try { await store(key, res, gen, sent); } catch { /* not stored: the copy stays as it was */ }
   return res;
 }

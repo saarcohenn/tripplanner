@@ -118,9 +118,15 @@ copy of the trip saved the last time you had signal, read-only, with a notice sa
 it is. Editing, and the pages that need the server, come back once it answers again. The copy
 lives only on that phone, and logging out or another account logging in deletes it.
 
+With signal but no answer from TripPlanner, the notice says what is in the way instead of
+"Offline": **Server down** (a proxy's error page while the server restarts), or **Blocked**, with
+what to do about it: reload to see a sign-in page, or clear this site's data when the server
+refuses its cookies, which signs you out.
+
 If an installed copy ever seems stuck on an old version after an update, open
 `https://<your-host>/?reset`: it drops both caches, the app's files and the trip copy, and
-reloads straight from the server — no need to delete and re-add the home-screen icon.
+reloads straight from the server — no need to delete and re-add the home-screen icon. While
+TripPlanner can't be reached it deletes nothing.
 
 <p>
   <img src="docs/screenshots/mobile-plan.png" width="290" alt="The day on a phone">
@@ -213,6 +219,12 @@ The deploy job is pinned to that runner, so with the box offline it queues rathe
 failing. `docker compose pull tripplanner && docker compose up -d tripplanner` on the
 server does the same thing by hand, and
 [Watchtower](https://containrrr.dev/watchtower/) or ssh/cron works just as well.
+
+### Behind a reverse proxy
+
+Everything on one host name shares its cookies, whatever the port, so a server full of apps can
+send TripPlanner a lot of them. It accepts 64 KB; a proxy in front may stop sooner. nginx answers
+400 above 8 KB unless you raise it: `large_client_header_buffers 4 64k;` in the `http` block.
 
 ### Before each deploy: keep an undo
 

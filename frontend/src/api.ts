@@ -1,4 +1,4 @@
-import { clearOfflineCopy, connection, isJson, OfflineError, probeServer, type Shown } from "./connection";
+import { clearOfflineCopy, connection, isJson, OfflineError, probeServer, statusOf, type Shown } from "./connection";
 
 export type ReadOpts = {
   /**
@@ -31,7 +31,7 @@ export type Read<T> = { data: T; savedAt: number | null; replayed?: boolean };
 type SendOpts = ReadOpts & { key?: string; signal?: AbortSignal };
 
 /** A change that went out and got no answer. */
-const UNSURE = "No answer from TripPlanner, so this change may not have been saved. Check it once you're back online.";
+const UNSURE = "No answer from TripPlanner, so this change may not have been saved. Check it once TripPlanner answers again.";
 
 const unauthorized = new Set<() => void>();
 /** Called when the server says the session is gone (a 401): App shows the login screen. */
@@ -46,14 +46,16 @@ async function http<T>(method: string, url: string, body?: unknown, opts: SendOp
   // since the connection may be back). Only then is "nothing changed" true. A change sent with no
   // answer back may have been saved all the same (a reply lost on one bar), so it says to check.
   if (method !== "GET" && (navigator.onLine === false || (connection.get().offline && !(await probeServer())))) {
-    connection.unreachable();
-    throw new OfflineError("You're offline, so nothing was changed. Try again when you have signal.", false);
+    connection.unreachable(navigator.onLine === false ? null : undefined);
+    throw new OfflineError("TripPlanner can't be reached, so nothing was changed.", false);
   }
-  const unreachable = () => {
-    if (!opts.background && !opts.abandoned?.()) connection.unreachable();
-    return method === "GET"
-      ? new OfflineError("You're offline, and this isn't saved on this phone yet.")
-      : new OfflineError(UNSURE, true);
+  // `status`: what answered in TripPlanner's place, null if nothing did, undefined if that isn't known.
+  const unreachable = (status?: number | null) => {
+    if (!opts.background && !opts.abandoned?.()) connection.unreachable(status);
+    if (method === "GET") return new OfflineError("TripPlanner can't be reached, and this isn't saved on this phone yet.");
+    // Turned away with a redirect or a 4xx (a sign-in, cookies too big), it never got to TripPlanner.
+    if (status && status >= 300 && status < 500) return new OfflineError("TripPlanner can't be reached, so nothing was changed.", false);
+    return new OfflineError(UNSURE, true);
   };
   let res: Response;
   try {
@@ -66,10 +68,13 @@ async function http<T>(method: string, url: string, body?: unknown, opts: SendOp
       },
       body: body ? JSON.stringify(body) : undefined,
       signal: opts.signal,
+      // TripPlanner never redirects these, so a redirect is a sign-in page in the way. Followed to
+      // another address, it would fail exactly like no signal.
+      redirect: "manual",
     });
   } catch {
     // fetch rejects only when no answer came back at all ("Load failed" on iOS).
-    throw unreachable();
+    throw unreachable(null);
   }
   // A body too big is refused by whatever sits in front with a limit (a proxy answers in HTML), and
   // no connection would ever get it through: an error, not offline.
@@ -77,12 +82,17 @@ async function http<T>(method: string, url: string, body?: unknown, opts: SendOp
   // TripPlanner answers in JSON, errors included (an LLM failure is a 502 JSON, a normal error).
   // Anything else, whatever its status, came from something in between: a proxy's 502 page while
   // the server restarts, a Wi-Fi login page, an auth proxy's HTML 401. Or the worker had no copy.
-  if (res.headers.has("x-tp-offline") || !isJson(res)) throw unreachable();
+  // When the worker stands in itself, it passes on what had answered ("none": nothing; an older
+  // worker doesn't say).
+  const instead = res.headers.get("x-tp-instead");
+  const why = instead == null ? undefined : Number(instead) || null;
+  if (res.headers.has("x-tp-offline")) throw unreachable(why);
+  if (!isJson(res)) throw unreachable(statusOf(res));
   const savedAt = res.headers.has("x-tp-copy") ? Date.parse(res.headers.get("x-tp-saved-at") || "") || 0 : null;
   if (opts.abandoned?.()) {
     // Let go of (see ReadOpts.abandoned): what the app knows about the connection stays as it is.
   } else if (savedAt != null) {
-    connection.copy(savedAt, opts.shows);
+    connection.copy(savedAt, opts.shows, why);
     // The copy stood in for a start-up read that failed or crawled. If TripPlanner answers its
     // health check, only that read was slow: the app catches up now (App), not at the next retry,
     // instead of saying "Offline" for 20 s while every other request worked.
@@ -97,7 +107,7 @@ async function http<T>(method: string, url: string, body?: unknown, opts: SendOp
     if (e instanceof SyntaxError) return {};
     // The connection died half-way through the answer, which is no answer: taken for an empty one,
     // it crashed the page that had asked for the trip.
-    throw unreachable();
+    throw unreachable(null);
   });
   // With its status, so a caller can tell a trip that is gone (403/404) from any other error.
   if (!res.ok) throw Object.assign(new Error((data as any).error || `${method} ${url} failed (${res.status})`), { status: res.status });

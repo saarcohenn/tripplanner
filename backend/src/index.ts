@@ -1,4 +1,5 @@
 import express from "express";
+import http from "node:http";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -52,4 +53,8 @@ if (fs.existsSync(publicDir)) {
 
 // Dev default is 8090 so it can run next to the production container on 8080.
 const port = Number(process.env.PORT || (process.env.NODE_ENV === "production" ? 8080 : 8090));
-app.listen(port, () => console.log(`TripPlanner API listening on :${port}`));
+// Cookies are shared by everything at the same address: other apps on other ports, a sign-in proxy.
+// Together they can pass Node's 16 KB of headers, and then every request is refused (a bare 431)
+// before any code here runs, for good, until that browser's cookies are cleared.
+http.createServer({ maxHeaderSize: 64 * 1024 }, app)
+  .listen(port, () => console.log(`TripPlanner API listening on :${port}`));

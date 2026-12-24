@@ -109,7 +109,7 @@ function NeedsConnection({ page, offlineOk, children }: { page: Tab; offlineOk: 
   return (
     <div className="pad narrow">
       <p className="hint icon-line">
-        <CloudOff size={14} aria-hidden="true" /> {page} needs a connection. Overview and Plan work offline.
+        <CloudOff size={14} aria-hidden="true" /> {page} needs {conn.status == null ? "a connection. Overview and Plan work offline." : "the server. Overview and Plan work without it."}
       </p>
     </div>
   );
@@ -497,18 +497,28 @@ export default function App() {
     setPlanJob(null);
     handledJobRef.current = null;
     if (selectedId == null) return;
-    const es = new EventSource(`/api/trips/${selectedId}/events`);
-    es.addEventListener("job", (ev: MessageEvent) => {
-      const job: PlanJob | null = ev.data ? JSON.parse(ev.data) : null;
-      setPlanJob(job);
-      if (!job) return;
-      const key = `${job.id}:${job.status}`;
-      if (handledJobRef.current === key) return;
-      handledJobRef.current = key;
-      if (job.status === "done") void loadDetail();
-      else if (job.status === "error") setError(job.error || "Generation failed.");
-    });
-    return () => es.close();
+    let es: EventSource;
+    let again = 0;
+    const listen = () => {
+      es = new EventSource(`/api/trips/${selectedId}/events`);
+      es.addEventListener("job", (ev: MessageEvent) => {
+        const job: PlanJob | null = ev.data ? JSON.parse(ev.data) : null;
+        setPlanJob(job);
+        if (!job) return;
+        const key = `${job.id}:${job.status}`;
+        if (handledJobRef.current === key) return;
+        handledJobRef.current = key;
+        if (job.status === "done") void loadDetail();
+        else if (job.status === "error") setError(job.error || "Generation failed.");
+      });
+      // The browser reconnects a dropped stream by itself, but gives up for good on any answer that
+      // isn't one: a proxy's 502 while the server restarts. "Generating…" then never ended.
+      es.onerror = () => {
+        if (es.readyState === EventSource.CLOSED) again = window.setTimeout(listen, 20_000);
+      };
+    };
+    listen();
+    return () => { window.clearTimeout(again); es.close(); };
   }, [selectedId, loadDetail]);
 
   const busy = planJob?.status === "running"
