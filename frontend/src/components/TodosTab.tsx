@@ -14,6 +14,10 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
   const [editId, setEditId] = useState<number | null>(null);
   // Set by Escape so the blur that follows knows to discard rather than save.
   const cancelled = useRef(false);
+  // The task as it was when its field opened: left like that, nothing is saved over what somebody
+  // else may have made of it meanwhile.
+  const before = useRef("");
+  const edit = (t: Todo) => { before.current = t.text; setEditId(t.id); };
 
   async function add() {
     if (!text.trim()) return;
@@ -65,11 +69,11 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
               const v = e.target.value.trim();
               setEditId(null);
               if (cancelled.current) { cancelled.current = false; return; }
-              if (v && v !== t.text) void patch(t, { text: v });
+              if (v && v !== before.current) void patch(t, { text: v });
             }}
           />
         ) : (
-          <span className="todo-text" dir="auto" onDoubleClick={() => setEditId(t.id)}>{t.text}</span>
+          <span className="todo-text" dir="auto" onDoubleClick={() => edit(t)}>{t.text}</span>
         )}
 
         <span className="todo-meta">
@@ -80,7 +84,7 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
         </span>
 
         <span className="todo-actions">
-          <button className="icon-edit" onClick={() => setEditId(t.id)} aria-label={`Edit "${t.text}"`}>
+          <button className="icon-edit" onClick={() => edit(t)} aria-label={`Edit "${t.text}"`}>
             <Pencil size={14} />
           </button>
           <button className="icon-del" onClick={() => remove(t)} aria-label={`Delete "${t.text}"`}>

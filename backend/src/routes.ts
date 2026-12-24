@@ -298,6 +298,14 @@ api.put("/trips/:id", wrap((req, res) => {
   assertTripWrite(req.user.id, id);
   const fields = ["name", "trip_type", "start_date", "end_date", "home_city", "home_airport", "budget", "currency", "notes", "stage"];
   const sets = fields.filter((f) => f in req.body);
+  // `was`: what these fields held when typing in them began. What somebody else has written in one of
+  // them since isn't replaced unseen: nothing is written, and the app asks first. An app from before
+  // this sends no `was`, and its save counts as it always did.
+  const was = req.body.was ?? {};
+  const now = db.prepare("SELECT * FROM trips WHERE id = ?").get(id) as Record<string, unknown>;
+  const same = (a: unknown, b: unknown) => (a ?? "") === (b ?? "");
+  const theirs = sets.filter((f) => f in was && !same(now[f], was[f]) && !same(now[f], req.body[f]));
+  if (theirs.length) return void res.status(409).json({ error: "Somebody else changed this meanwhile.", fields: theirs, trip: now });
   if (sets.length) {
     db.prepare(`UPDATE trips SET ${sets.map((f) => `${f} = ?`).join(", ")} WHERE id = ?`)
       .run(...sets.map((f) => req.body[f]), id);

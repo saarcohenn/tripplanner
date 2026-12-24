@@ -11,6 +11,7 @@ import CurrencySelect from "./CurrencySelect";
 import { DatePicker } from "./DateRangePicker";
 import DonutChart, { type Slice } from "./DonutChart";
 import RankedBars from "./RankedBars";
+import SavedInput from "./SavedInput";
 import { fmtMoney } from "../currencies";
 import { emptied } from "../forms";
 import { approxNote, convert, convertTo, fxDate, HomeTotal, notCounted, ratesUsed, rowHint, uncountedNote, useRateBook } from "../fx";
@@ -328,12 +329,11 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
         {open && (
           <div className="bcard-body">
             <label className="block">What did you pay for?
-              <input dir="auto" defaultValue={e.title} onBlur={(ev) => ev.target.value !== e.title && patch(e, { title: ev.target.value })} />
+              <SavedInput dir="auto" value={e.title} onSave={(v) => patch(e, { title: v })} />
             </label>
             <label className="block">Amount
               <div className="row amount-row">
-                <input type="number" defaultValue={e.amount}
-                  onBlur={(ev) => ev.target.value !== "" && Number(ev.target.value) !== e.amount && patch(e, { amount: Number(ev.target.value) })} />
+                <SavedInput type="number" value={String(e.amount)} onSave={(v) => v !== "" && Number(v) !== e.amount && patch(e, { amount: Number(v) })} />
                 <CurrencySelect value={e.currency} legs={legs} onChange={(code) => patch(e, { currency: code })} />
               </div>
             </label>
@@ -355,8 +355,7 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
               <DatePicker value={e.date} label="When?" onChange={(v) => patch(e, { date: v })} />
             </label>
             <label className="block">Notes
-              <input dir="auto" placeholder="Optional notes…" defaultValue={e.notes}
-                onBlur={(ev) => ev.target.value !== e.notes && patch(e, { notes: ev.target.value })} />
+              <SavedInput dir="auto" placeholder="Optional notes…" value={e.notes} onSave={(v) => patch(e, { notes: v })} />
             </label>
             <div className="row spread">
               <span />

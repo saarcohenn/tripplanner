@@ -9,6 +9,7 @@ import { citySlug, countryCode } from "../countries";
 import type { Booking, Leg, Trip, TripDetail } from "../types";
 import CurrencySelect from "./CurrencySelect";
 import DateRangePicker, { DatePicker } from "./DateRangePicker";
+import SavedInput from "./SavedInput";
 import { AgodaMark, AirbnbMark, BookingMark, ExpediaMark, GoogleMark, SkyscannerMark } from "./ProviderIcons";
 import { fmtMoney } from "../currencies";
 import { emptied } from "../forms";
@@ -308,7 +309,7 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
                     </select>
                   </label>
                   <label className="block">Title
-                    <input dir="auto" defaultValue={b.title} onBlur={(e) => e.target.value !== b.title && patch(b, { title: e.target.value })} />
+                    <SavedInput dir="auto" value={b.title} onSave={(v) => patch(b, { title: v })} />
                   </label>
                   <label className="block">City
                     <select value={b.leg_id ?? ""} onChange={(e) => patch(b, { leg_id: e.target.value === "" ? null : Number(e.target.value) })}>
@@ -318,8 +319,7 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
                   </label>
                 </div>
                 <label className="block icon-line">Comment {b.source === "ai" && <Sparkles size={11} className="ai-mark" aria-label="Extracted by AI, double-check it" />}
-                  <input dir="auto" placeholder="Notes about this booking…" defaultValue={b.notes}
-                    onBlur={(e) => e.target.value !== b.notes && patch(b, { notes: e.target.value })} />
+                  <SavedInput dir="auto" placeholder="Notes about this booking…" value={b.notes} onSave={(v) => patch(b, { notes: v })} />
                 </label>
                 <label className="block">Dates
                   <DateRangePicker
@@ -331,8 +331,7 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
                 <div className="row wrap">
                   <label className="block">Cost
                     <div className="row amount-row">
-                      <input type="number" defaultValue={b.cost ?? ""}
-                        onBlur={(e) => e.target.value !== String(b.cost ?? "") && patch(b, { cost: e.target.value === "" ? null : Number(e.target.value) })} />
+                      <SavedInput type="number" value={String(b.cost ?? "")} onSave={(v) => patch(b, { cost: v === "" ? null : Number(v) })} />
                       <CurrencySelect value={b.currency} legs={legs} onChange={(c) => patch(b, { currency: c })} />
                     </div>
                   </label>
@@ -351,11 +350,10 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
                 )}
                 <div className="row wrap">
                   <label className="block">URL
-                    <input placeholder="https://…" defaultValue={b.url} onBlur={(e) => e.target.value !== b.url && patch(b, { url: e.target.value })} />
+                    <SavedInput placeholder="https://…" value={b.url} onSave={(v) => patch(b, { url: v })} />
                   </label>
                   <label className="block">Ref / phone
-                    <input dir="auto" placeholder="Confirmation no., phone…" defaultValue={b.ref}
-                      onBlur={(e) => e.target.value !== b.ref && patch(b, { ref: e.target.value })} />
+                    <SavedInput dir="auto" placeholder="Confirmation no., phone…" value={b.ref} onSave={(v) => patch(b, { ref: v })} />
                   </label>
                 </div>
                 <div className="row spread">

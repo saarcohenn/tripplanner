@@ -1,6 +1,7 @@
 // Run: cd backend && npm test
-// The plan's rules, over HTTP: the real routers on a port of their own. The database goes to a fresh
-// temp dir whatever DATA_DIR says, and nothing leaves the machine: the AI is answered below.
+// The plan's rules, and what two people may do to a trip at once, over HTTP: the real routers on a port
+// of their own. The database goes to a fresh temp dir whatever DATA_DIR says, and nothing leaves the
+// machine: the AI is answered below.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -124,6 +125,19 @@ test("the plan knows its last saves by name, so an app whose save got no answer 
   for (let i = 0; i < 120; i++) await call("PUT", `/trips/${id}/plan`, { plan: plan("x"), save: `n${i}` });
   const names = stored(id).saves.split(" ");
   assert.deepEqual([names.length, names[0], names[99]], [100, "n20", "n119"]);
+});
+
+test("trip details: what somebody else wrote in the same field meanwhile isn't replaced unseen", async () => {
+  const id = await newTrip();
+  const put = (body: object) => call("PUT", `/trips/${id}`, body);
+  await put({ name: "Theirs", budget: 100 });
+  const refused = await put({ name: "Mine", notes: "mine", was: { name: "t", notes: "" } });
+  assert.deepEqual([refused.status, refused.body.fields, refused.body.trip.name, refused.body.trip.notes], [409, ["name"], "Theirs", ""]);
+  assert.equal((await put({ name: "Mine", notes: "mine", was: { name: "Theirs", notes: null } })).body.name, "Mine");
+  // Another field, the same text, and an app from before this: saved.
+  assert.equal((await put({ home_city: "Haifa", was: { home_city: null } })).status, 200);
+  assert.equal((await put({ name: "Mine", was: { name: "t" } })).status, 200);
+  assert.equal((await put({ name: "Old app" })).body.name, "Old app");
 });
 
 test("an app from before this, which sends no base, saves as it always did", async () => {

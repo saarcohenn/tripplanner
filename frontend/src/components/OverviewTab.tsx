@@ -4,11 +4,12 @@ import { airportCode } from "../airports";
 import { api } from "../api";
 import { readOnly, useConnection } from "../connection";
 import { emptied } from "../forms";
-import type { Leg, TripDetail } from "../types";
+import type { Leg, Trip, TripDetail } from "../types";
 import BoardingPass from "./BoardingPass";
 import TodayCard from "./TodayCard";
 import CurrencySelect from "./CurrencySelect";
 import DateRangePicker from "./DateRangePicker";
+import SavedInput from "./SavedInput";
 import TimeField from "./TimeField";
 
 function fmtDate(d: string | null): string {
@@ -23,6 +24,35 @@ function fmtRange(a: string | null, b: string | null): string {
   return `${fmtDate(a)} → ${fmtDate(b)}`;
 }
 
+const TYPES = { round: "Round trip", oneway: "One-way", multicity: "Multi-city" };
+
+/** The form's fields, the way they're stored. */
+const stored = (t: Trip) => ({
+  name: t.name, trip_type: t.trip_type, start_date: t.start_date || null,
+  end_date: t.end_date || null, home_city: t.home_city,
+  home_airport: (t.home_airport || "").trim().toUpperCase(),
+  budget: t.budget === null || t.budget === ("" as any) ? null : Number(t.budget),
+  currency: t.currency, notes: t.notes,
+});
+type Field = keyof ReturnType<typeof stored>;
+const LABELS: Record<Field, string> = {
+  name: "Name", trip_type: "Type", start_date: "Starts", end_date: "Ends", home_city: "Home city",
+  home_airport: "Home airport", budget: "Budget", currency: "Budget currency", notes: "Notes",
+};
+
+/** The fields two versions of the trip differ in. A budget is typed as text and stored as a number. */
+function changed(a: Trip, b: Trip): Field[] {
+  const [x, y] = [stored(a), stored(b)];
+  return (Object.keys(x) as Field[]).filter((f) => x[f] !== y[f]);
+}
+const only = (t: Partial<Trip>, fields: Field[]): Partial<Trip> => Object.fromEntries(fields.map((f) => [f, t[f]]));
+
+function shown(t: Trip, f: Field): string {
+  const v = stored(t)[f];
+  if (v == null || v === "") return "(empty)";
+  return f === "trip_type" ? TYPES[t.trip_type] : f === "start_date" || f === "end_date" ? fmtDate(t[f]) : String(v);
+}
+
 export default function OverviewTab({ detail, refresh, onOpenPlan }: {
   detail: TripDetail;
   refresh: () => Promise<void>;
@@ -35,14 +65,13 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
   const ro = readOnly(useConnection());
   const [form, setForm] = useState({ ...trip });
   // The form follows the trip on screen (the copy first, the live trip after it, then whatever
-  // somebody else saves), field by field: anything typed here and not saved yet is kept. `gen`
-  // remounts an open leg's fields, which hold their own values.
-  const [seed, setSeed] = useState({ detail, gen: 0 });
+  // somebody else saves), field by field: anything typed here and not saved yet is kept. `from`: what
+  // those fields held when the typing began (saveTrip).
+  const [seed, setSeed] = useState({ detail, from: trip });
   if (detail !== seed.detail) {
-    const was = seed.detail.trip;
-    const typed = Object.entries(form).filter(([k, v]) => v !== was[k as keyof typeof was]);
-    setForm({ ...trip, ...Object.fromEntries(typed) });
-    setSeed({ detail, gen: ro ? seed.gen + 1 : seed.gen });
+    const now = { ...trip, ...only(form, changed(form, seed.detail.trip)) };
+    setForm(now);
+    setSeed({ detail, from: { ...trip, ...only(seed.from, changed(now, trip)) } });
   }
   const [newLeg, setNewLeg] = useState({ city: "", country: "", arrive_date: "", depart_date: "" });
   // Locked and empty, the add-a-leg form is three blank boxes: it shows read-only only to keep a
@@ -52,19 +81,24 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
   const [dragId, setDragId] = useState<number | null>(null);
   const [overId, setOverId] = useState<number | null>(null);
 
-  /** The form's fields the way they're stored. */
-  const stored = (t: typeof form) => ({
-    name: t.name, trip_type: t.trip_type, start_date: t.start_date || null,
-    end_date: t.end_date || null, home_city: t.home_city,
-    home_airport: (t.home_airport || "").trim().toUpperCase(),
-    budget: t.budget === null || t.budget === ("" as any) ? null : Number(t.budget),
-    currency: t.currency, notes: t.notes,
-  });
-
   async function saveTrip() {
-    // Only what was changed here: somebody else may have changed the rest since it was read.
-    const was: Record<string, unknown> = stored(trip);
-    await api.put(`/trips/${trip.id}`, Object.fromEntries(Object.entries(stored(form)).filter(([k, v]) => v !== was[k])));
+    // Only what was changed here: somebody else may have changed the rest since it was read. And with
+    // what was there before, so what they wrote in the same field meanwhile isn't replaced unseen.
+    const fields = changed(form, trip);
+    const mine = only(stored(form), fields);
+    const send = async (was: Trip) => {
+      await api.put(`/trips/${trip.id}`, { ...mine, was: only(was, fields) });
+      setSeed((s) => ({ ...s, from: { ...s.from, ...mine } }));
+    };
+    try {
+      await send(seed.from);
+    } catch (e) {
+      const { status, body } = e as { status?: number; body?: { fields?: Field[]; trip?: Trip } };
+      if (status !== 409 || !body?.fields || !body.trip) throw e;
+      const theirs = body.fields.map((f) => `${LABELS[f]}: ${shown(body.trip!, f)}`).join("\n");
+      if (!window.confirm(`Somebody else changed this meanwhile:\n\n${theirs}\n\nReplace it with yours? If not, nothing is saved, and yours stays in the form.`)) return refresh();
+      await send(body.trip);
+    }
     await refresh();
   }
 
@@ -148,9 +182,7 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
         <label>Name <input dir="auto" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
         <label>Type
           <select value={form.trip_type} onChange={(e) => setForm({ ...form, trip_type: e.target.value as any })}>
-            <option value="round">Round trip</option>
-            <option value="oneway">One-way</option>
-            <option value="multicity">Multi-city</option>
+            {Object.entries(TYPES).map(([type, name]) => <option key={type} value={type}>{name}</option>)}
           </select>
         </label>
         <label className="drp-label">Dates
@@ -230,23 +262,23 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
               </div>
               {open && (
                 <div className="leg-body">
-                  <fieldset className="ro-lock" disabled={ro} key={seed.gen}>
+                  <fieldset className="ro-lock" disabled={ro}>
                   <div className="two-col">
                     <label className="block">City
-                      <input dir="auto" defaultValue={l.city} onBlur={(e) => e.target.value !== l.city && updateLeg(l, { city: e.target.value })} />
+                      <SavedInput dir="auto" value={l.city} onSave={(v) => updateLeg(l, { city: v })} />
                     </label>
                     <label className="block">Country
-                      <input dir="auto" defaultValue={l.country} onBlur={(e) => e.target.value !== l.country && updateLeg(l, { country: e.target.value })} />
+                      <SavedInput dir="auto" value={l.country} onSave={(v) => updateLeg(l, { country: v })} />
                     </label>
                   </div>
                   <label className="block">Airport code
-                    <input
+                    <SavedInput
                       dir="ltr" maxLength={3} className="code-input"
                       placeholder={airportCode(l.city, l.country, null) ?? "e.g. ICN"}
-                      defaultValue={l.airport ?? ""}
-                      onBlur={(e) => {
-                        const v = e.target.value.trim().toUpperCase();
-                        if (v !== (l.airport ?? "")) updateLeg(l, { airport: v });
+                      value={l.airport}
+                      onSave={(v) => {
+                        const code = v.trim().toUpperCase();
+                        if (code !== (l.airport ?? "")) return updateLeg(l, { airport: code });
                       }}
                     />
                     <span className="hint">Shown on the boarding pass. Left blank, the app uses the code it knows for this city — and shows none rather than guessing.</span>

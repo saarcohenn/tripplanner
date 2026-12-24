@@ -9,6 +9,7 @@ import { emptied } from "../forms";
 import type { Place, TripDetail } from "../types";
 import ConfirmPlanDialog, { PlanGateChoice } from "./ConfirmPlanDialog";
 import FilterIcon from "./FilterIcon";
+import { SavedTextarea } from "./SavedInput";
 import TripMap from "./TripMap";
 import { CATEGORY_COLORS } from "../mapColors";
 
@@ -20,12 +21,6 @@ const NOTE_SOURCE: Record<string, { Icon: typeof StickyNote; label: string }> = 
   import: { Icon: MapPinned, label: "Your own note, from the Google Maps list" },
   user: { Icon: StickyNote, label: "Your note" },
 };
-
-/** A one-line note shouldn't reserve three lines, and a three-line one shouldn't need scrolling. */
-function autoGrow(el: HTMLTextAreaElement) {
-  el.style.height = "auto";
-  el.style.height = `${el.scrollHeight}px`;
-}
 
 type NameHit = { name: string; address: string; lat: number | null; lng: number | null; google_place_id?: string; photo_ref?: string };
 type ImportCandidate = {
@@ -643,12 +638,10 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
                       aria-label={NOTE_SOURCE[p.source]?.label || "Note"}>
                       {(() => { const I = NOTE_SOURCE[p.source]?.Icon || StickyNote; return <I size={11} />; })()}
                     </span>
-                    <textarea
-                      dir="auto" rows={1} className="subtle" defaultValue={p.notes}
+                    <SavedTextarea
+                      dir="auto" rows={1} className="subtle" value={p.notes}
                       placeholder="Add a note…" aria-label={`Note for ${p.name}`}
-                      onInput={(e) => autoGrow(e.currentTarget)}
-                      ref={(el) => { if (el) autoGrow(el); }}
-                      onBlur={(e) => { if (e.target.value !== p.notes) patch(p, { notes: e.target.value }); }}
+                      onSave={(v) => patch(p, { notes: v })}
                     />
                   </div>
                   {/* The card selects on click and jumps on double-click, so its controls
