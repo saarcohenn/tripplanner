@@ -32,10 +32,13 @@ export type Proposal = {
 
 const KINDS = new Set(["visit", "meal", "transit", "rest", "checkin", "checkout", "flight", "other"]);
 
-/** Keeps a well-formed local "HH:MM"; anything else becomes blank rather than a guess. */
+/**
+ * A local clock time as "HH:MM", also when it was written "7:30" or "07:30:00" (which used to count
+ * as no time at all, and came out as 09:00). Anything else becomes blank rather than a guess.
+ */
 export function hhmmOrBlank(v: unknown): string {
-  const s = String(v ?? "").trim();
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(s) ? s : "";
+  const m = /^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/.exec(String(v ?? "").trim());
+  return m ? `${m[1].padStart(2, "0")}:${m[2]}` : "";
 }
 
 export function sanitizeProposal(

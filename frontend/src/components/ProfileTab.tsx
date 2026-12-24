@@ -45,8 +45,10 @@ function fmtTokens(n: number): string {
   return String(n);
 }
 
-function UsageSection({ usage, priceIn, setPriceIn, priceOut, setPriceOut, monthlyBudget, setMonthlyBudget }: {
+function UsageSection({ usage, autoCheck, priceIn, setPriceIn, priceOut, setPriceOut, monthlyBudget, setMonthlyBudget }: {
   usage: LlmUsage | null;
+  /** An OpenRouter key is saved: only then can the provider be asked what's left on it. */
+  autoCheck: boolean;
   priceIn: string; setPriceIn: (v: string) => void;
   priceOut: string; setPriceOut: (v: string) => void;
   monthlyBudget: string; setMonthlyBudget: (v: string) => void;
@@ -62,14 +64,14 @@ function UsageSection({ usage, priceIn, setPriceIn, priceOut, setPriceOut, month
       setPlan(await api.get<ProviderPlan>("/llm/provider-plan"));
     } catch (e: any) {
       setPlan(null);
-      // On auto-load, stay quiet (e.g. provider without a billing API, or no key yet).
+      // On auto-load, stay quiet: nobody asked.
       if (!silent) setPlanError(e.message);
     } finally {
       setCheckingPlan(false);
     }
   }
 
-  useEffect(() => { void checkPlan(true); }, []);
+  useEffect(() => { if (autoCheck) void checkPlan(true); }, [autoCheck]);
   const pin = parseFloat(priceIn) || 0;
   const pout = parseFloat(priceOut) || 0;
   const budget = parseFloat(monthlyBudget) || 0;
@@ -397,7 +399,7 @@ export default function ProfileTab({ currentUser, onUserUpdate, logout }: {
       </p>
 
       <UsageSection
-        usage={usage}
+        usage={usage} autoCheck={seed.llm_provider === "openrouter" && !!seed.llm_api_key}
         priceIn={priceIn} setPriceIn={setPriceIn}
         priceOut={priceOut} setPriceOut={setPriceOut}
         monthlyBudget={monthlyBudget} setMonthlyBudget={setMonthlyBudget}

@@ -13,6 +13,7 @@ import {
   TrainFront, TriangleAlert, UtensilsCrossed,
 } from "lucide-react";
 import { api, gmapsLink, parseGmapsUrl } from "../api";
+import { haversineKm } from "../plan";
 import type { Leg, Place, TripDetail } from "../types";
 import ConfirmPlanDialog, { PlanGateChoice } from "./ConfirmPlanDialog";
 import { CATEGORY_COLORS, ROUTE_COLOR, STOP_COLOR } from "../mapColors";
@@ -317,9 +318,10 @@ export default function TripMap({
   function guessLeg(lat: number, lng: number): number | null {
     let best: { id: number; d: number } | null = null;
     for (const l of legs) {
-      if (l.lat == null || l.lng == null) continue;
-      const d = (l.lat - lat) ** 2 + (l.lng - lng) ** 2;
-      if (!best || d < best.d) best = { id: l.id, d };
+      // Along the globe: on a map panned across the date line a tap in Honolulu comes in as 202, not
+      // -158 (the server puts it back in range), and in plain degrees Tokyo was nearer.
+      const d = haversineKm({ lat, lng }, l);
+      if (d != null && (!best || d < best.d)) best = { id: l.id, d };
     }
     return best?.id ?? null;
   }

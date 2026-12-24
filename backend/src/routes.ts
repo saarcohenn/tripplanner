@@ -12,7 +12,7 @@ import { requireUser, requireAdmin, safeUser, hashPassword, parseSidCookie } fro
 import { assertTripAccess, assertTripWrite, ensurePersonalRoom, roomIdsForUser } from "./rooms.js";
 import { fetchSharedList } from "./gmapsList.js";
 import { getHistory, getLatest, isIsoDate, MAX_DATES, MAX_SYMBOLS } from "./fx.js";
-import { sanitizeProposal, searchQueries, type Candidate } from "./dayChat.js";
+import { hhmmOrBlank as hhmm, sanitizeProposal, searchQueries, type Candidate } from "./dayChat.js";
 
 export const api = Router();
 api.use(requireUser);
@@ -234,16 +234,16 @@ function getBundle(tripId: number): TripBundle {
     err.status = 404;
     throw err;
   }
-  const legs = db.prepare("SELECT * FROM legs WHERE trip_id = ? ORDER BY seq, id").all(tripId);
-  const places = db.prepare("SELECT * FROM places WHERE trip_id = ? ORDER BY id").all(tripId);
-  const bookings = db.prepare("SELECT * FROM bookings WHERE trip_id = ? ORDER BY date, id").all(tripId);
+  // Imports used to store whatever they were given, and a column can hold text where a number
+  // belongs ("35.7N", "€120"): a map throws on it and takes its page down, and in a sum it's NaN.
+  // Every page and prompt reads the trip here, so this is where it's read as "not known". The rows
+  // themselves are left as they are.
+  const legs = db.prepare("SELECT * FROM legs WHERE trip_id = ? ORDER BY seq, id").all(tripId).map((l: any) => located(l));
+  const places = db.prepare("SELECT * FROM places WHERE trip_id = ? ORDER BY id").all(tripId)
+    .map((p: any) => ({ ...located(p), duration_min: numOrNull(p.duration_min) ?? 90 }));
+  const bookings = db.prepare("SELECT * FROM bookings WHERE trip_id = ? ORDER BY date, id").all(tripId)
+    .map((b: any) => ({ ...b, cost: numOrNull(b.cost) }));
   return { trip, legs, places, bookings };
-}
-
-/** Keeps only a well-formed local "HH:MM"; anything else becomes blank rather than a guess. */
-function hhmm(v: unknown): string {
-  const s = String(v ?? "").trim();
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(s) ? s : "";
 }
 
 /** The room a new trip/import lands in when the caller doesn't pick one: their own personal room. */
@@ -288,8 +288,7 @@ api.get("/trips/:id", wrap((req, res) => {
   const b = getBundle(Number(req.params.id));
   const todos = db.prepare("SELECT * FROM todos WHERE trip_id = ? ORDER BY done, due_date, id").all(req.params.id);
   const expenses = db.prepare("SELECT * FROM expenses WHERE trip_id = ? ORDER BY date, id").all(req.params.id);
-  const plan = db.prepare("SELECT * FROM plans WHERE trip_id = ? ORDER BY id DESC LIMIT 1").get(req.params.id);
-  res.json({ ...b, todos, expenses, plan: plan ?? null });
+  res.json({ ...b, todos, expenses, plan: latestPlan(Number(req.params.id)) });
 }));
 
 api.put("/trips/:id", wrap((req, res) => {
@@ -330,7 +329,17 @@ api.put("/trips/:id/room", wrap((req, res) => {
 type ChildSpec = { table: string; fields: string[]; affectsPlan: boolean };
 /** Fields normalised through hhmm() on the way in, so a bad clock value lands as blank. */
 const TIME_FIELDS = new Set(["arrive_time", "depart_time"]);
-const cellValue = (col: string, v: unknown) => (TIME_FIELDS.has(col) ? hhmm(v) : v);
+const cellValue = (col: string, v: unknown) => {
+  if (TIME_FIELDS.has(col)) return hhmm(v);
+  if (col !== "lat" && col !== "lng") return v;
+  // null clears a location. Anything that isn't one is refused, not blanked: that would wipe a good one.
+  if (v === null || v === "") return null;
+  const n = col === "lat" ? latitude(v) : longitude(v);
+  if (n == null) {
+    throw Object.assign(new Error("That location isn't valid: latitude goes from -90 to 90, longitude from -180 to 180."), { status: 400 });
+  }
+  return n;
+};
 const children: Record<string, ChildSpec> = {
   legs: { table: "legs", fields: ["seq", "city", "country", "airport", "arrive_date", "arrive_time", "depart_date", "depart_time", "transport", "lat", "lng", "notes"], affectsPlan: true },
   places: { table: "places", fields: ["leg_id", "name", "category", "lat", "lng", "duration_min", "priority", "status", "notes", "gmaps_url", "google_place_id", "photo_ref"], affectsPlan: true },
@@ -423,7 +432,10 @@ api.post("/trips/:id/generate-plan", wrap(async (req, res) => {
   const job = startJob(tripId, "plan", async () => {
     const p = planPrompt(b, user.plan_system_prompt);
     const raw = await complete(p.system, p.user, cfg, "plan", user.id);
-    const plan = extractJson(raw);
+    const plan = tidy(extractJson(raw));
+    // Valid JSON that isn't a plan (an apology, the days under another name) used to replace the
+    // plan and take the Plan page down, with Regenerate on it: no way back in the app.
+    if (!plan.days?.length) throw new Error("The AI's answer had no days in it, so nothing was changed. Try again.");
 
     // The advisor review is a separate, best-effort LLM call. A slow or failing advisor must never
     // throw away a plan that already took real time/money to generate — it's re-triggerable via /advise.
@@ -431,7 +443,7 @@ api.post("/trips/:id/generate-plan", wrap(async (req, res) => {
     try {
       const a = advisorPrompt(b, JSON.stringify(plan));
       const advRaw = await complete(a.system, a.user, cfg, "advisor", user.id);
-      advisorJson = JSON.stringify(extractJson(advRaw));
+      advisorJson = JSON.stringify(tidy(extractJson(advRaw)));
     } catch (e: any) {
       console.error(`Advisor review failed for trip ${tripId} (plan was still saved):`, e.message || e);
     }
@@ -450,7 +462,7 @@ api.post("/trips/:id/advise", wrap(async (req, res) => {
   const tripId = Number(req.params.id);
   assertTripWrite(req.user.id, tripId);
   const b = getBundle(tripId);
-  const plan: any = db.prepare("SELECT * FROM plans WHERE trip_id = ? ORDER BY id DESC LIMIT 1").get(tripId);
+  const plan = latestPlan(tripId);
   if (!plan) throw Object.assign(new Error("Generate a plan first"), { status: 400 });
   const existing: any = latestJob(tripId);
   if (existing?.status === "running") return void res.status(202).json(existing);
@@ -460,7 +472,7 @@ api.post("/trips/:id/advise", wrap(async (req, res) => {
   const job = startJob(tripId, "advisor", async () => {
     const a = advisorPrompt(b, plan.plan_json);
     const advRaw = await complete(a.system, a.user, cfg, "advisor", user.id);
-    const advisor = extractJson(advRaw);
+    const advisor = tidy(extractJson(advRaw));
     db.prepare("UPDATE plans SET advisor_json = ? WHERE id = ?").run(JSON.stringify(advisor), plan.id);
     return { planId: plan.id };
   });
@@ -496,7 +508,7 @@ api.put("/trips/:id/plan", wrap((req, res) => {
     ).run(tripId, trip.plan_version, json, mode);
   }
   db.prepare("UPDATE trips SET stage = 'planned' WHERE id = ?").run(tripId);
-  res.json(db.prepare("SELECT * FROM plans WHERE trip_id = ? ORDER BY id DESC LIMIT 1").get(tripId));
+  res.json(latestPlan(tripId));
 }));
 
 // ---------- per-day chat ----------
@@ -538,7 +550,7 @@ api.post("/trips/:id/plan/chat", wrap(async (req, res) => {
   if (!dayId) throw Object.assign(new Error("day_id is required"), { status: 400 });
   if (!message) throw Object.assign(new Error("Say something first"), { status: 400 });
 
-  const planRow: any = db.prepare("SELECT * FROM plans WHERE trip_id = ? ORDER BY id DESC LIMIT 1").get(tripId);
+  const planRow = latestPlan(tripId);
   if (!planRow) throw Object.assign(new Error("This trip has no plan yet"), { status: 400 });
   let doc: any;
   try { doc = JSON.parse(planRow.plan_json); } catch { doc = null; }
@@ -649,7 +661,7 @@ export function dayFingerprint(day: any, transport: string): string {
 
 /** The day, its neighbours and how that city is crossed — everything the day prompt needs. */
 function dayContext(tripId: number, dayId: string) {
-  const planRow: any = db.prepare("SELECT * FROM plans WHERE trip_id = ? ORDER BY id DESC LIMIT 1").get(tripId);
+  const planRow = latestPlan(tripId);
   if (!planRow) throw Object.assign(new Error("This trip has no plan yet"), { status: 400 });
   let doc: any = null;
   try { doc = JSON.parse(planRow.plan_json); } catch { /* handled below */ }
@@ -740,7 +752,7 @@ api.get("/places/:id/insight", wrap((req, res) => {
   const { place } = placeWithCity(Number(req.params.id));
   assertTripAccess(req.user.id, place.trip_id);
   const row = insightRow(place.id);
-  res.json(row ? { insight: JSON.parse(row.json), generated_at: row.generated_at } : { insight: null, generated_at: null });
+  res.json(row ? { insight: tidy(JSON.parse(row.json)), generated_at: row.generated_at } : { insight: null, generated_at: null });
 }));
 
 // Synchronous, unlike plan generation: one place is a short prompt and a short answer, so the
@@ -750,11 +762,11 @@ api.post("/places/:id/insight", wrap(async (req, res) => {
   assertTripWrite(req.user.id, place.trip_id);
   const existing = insightRow(place.id);
   if (existing && !req.body?.refresh) {
-    return void res.json({ insight: JSON.parse(existing.json), generated_at: existing.generated_at });
+    return void res.json({ insight: tidy(JSON.parse(existing.json)), generated_at: existing.generated_at });
   }
   const p = insightPrompt(place, city, country);
   const raw = await complete(p.system, p.user, loadLlmConfig(req.user), "insight", req.user.id);
-  const insight = extractJson(raw);
+  const insight = tidy(extractJson(raw));
   db.prepare(
     `INSERT INTO place_insights (place_id, json, generated_at) VALUES (?, ?, datetime('now'))
      ON CONFLICT(place_id) DO UPDATE SET json = excluded.json, generated_at = excluded.generated_at`
@@ -825,8 +837,16 @@ function directImport(text: string): any | null {
 
 // Both import paths feed these: a model's JSON is no more trustworthy than a pasted block, and
 // either can hand over "120" for a number or "Sight" for a category.
-const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
-const isoOrNull = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+const str = (v: unknown): string =>
+  typeof v === "string" ? v.trim()
+    : typeof v === "number" && Number.isFinite(v) ? String(v) // a booking reference, a street number
+    : Array.isArray(v) ? v.map(str).filter(Boolean).join("\n") // notes written as a list of sentences
+    : "";
+/** A real calendar day, also when a time follows it ("2026-12-01T09:30"). */
+const isoOrNull = (v: unknown) => {
+  const day = str(v).replace(/[T ].*$/, "");
+  return isIsoDate(day) ? day : null;
+};
 const numOrNull = (v: unknown) => {
   const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
   return typeof n === "number" && Number.isFinite(n) ? n : null;
@@ -839,6 +859,75 @@ const minutes = (v: unknown, fallback: number) => {
   const n = numOrNull(v);
   return n != null && n > 0 ? Math.min(Math.round(n), 24 * 60) : fallback;
 };
+const currencyCode = (v: unknown) => /^[A-Z]{3}/.exec(str(v).toUpperCase())?.[0] ?? "";
+const latitude = (v: unknown) => {
+  const n = numOrNull(v);
+  return n != null && Math.abs(n) <= 90 ? n : null;
+};
+// A map panned across the date line reports 183 for -177: the same spot, one turn on.
+const longitude = (v: unknown) => {
+  const n = numOrNull(v);
+  return n == null || Math.abs(n) > 540 ? null : n > 180 ? n - 360 : n < -180 ? n + 360 : n;
+};
+/**
+ * A location is both halves or none: half a pair, or one that can't be read, is "not known", which
+ * the app shows as no pin. 0,0 (open sea) is how an export writes a pin without a location.
+ */
+function coords(lat: unknown, lng: unknown): [number, number] | [null, null] {
+  const a = latitude(lat);
+  const b = longitude(lng);
+  return a == null || b == null || (a === 0 && b === 0) ? [null, null] : [a, b];
+}
+function located<T extends { lat: unknown; lng: unknown }>(row: T) {
+  const [lat, lng] = coords(row.lat, row.lng);
+  return { ...row, lat, lng };
+}
+
+const isRow = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
+/** A list's rows. Plain text in it ("Book flights") is a row with only its main field; the rest that isn't a row is left out. */
+const rowsOf = (v: unknown, main: string): Record<string, any>[] =>
+  (Array.isArray(v) ? v : []).map((r) => (typeof r === "string" ? { [main]: r } : r)).filter(isRow);
+
+/**
+ * An AI's plan, trip review or place background in the shape the pages read. A model is asked for
+ * an exact shape and nearly always keeps to it. The time it didn't (a warning as a sentence instead
+ * of a list, a null day), the answer was stored as it came and the page crashed for everyone on the
+ * trip. So: lists are lists of what they should hold, and every other field is a single value (a new
+ * field that isn't has to be named here). What the app itself saves comes through unchanged, byte
+ * for byte: PlanTab tells its own save from somebody else's by comparing the text.
+ */
+const ROW_LISTS = new Set(["days", "items", "pacing_alerts", "drop_suggestions", "day_notes"]);
+const TEXT_LISTS = new Set(["warnings", "tips"]);
+function tidy(v: unknown): Record<string, any> {
+  if (!isRow(v)) return {};
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [
+    k,
+    ROW_LISTS.has(k) ? (Array.isArray(x) ? x : []).filter(isRow).map(tidy)
+      : TEXT_LISTS.has(k) ? (Array.isArray(x) ? x : [x]).map(str).filter(Boolean)
+      : k === "unscheduled_place_ids" ? (Array.isArray(x) ? x : [])
+      : k === "date" ? isoOrNull(x) ?? str(x) // a trip without dates gets "Day 1", "Day 2"
+      : k === "time" ? hhmm(x) || str(x)
+      : k === "duration_min" && x != null ? numOrNull(x) ?? 60
+      : k === "place_id" ? numOrNull(x)
+      : typeof x === "object" && x ? str(x) : x,
+  ]));
+}
+
+/** The trip's plan as the pages can read it: rows saved before `tidy` may still hold an odd answer. */
+function latestPlan(tripId: number): any {
+  const row: any = db.prepare("SELECT * FROM plans WHERE trip_id = ? ORDER BY id DESC LIMIT 1").get(tripId);
+  if (!row) return null;
+  const read = (json: string, list?: string) => {
+    try {
+      const doc = tidy(JSON.parse(json));
+      if (list) doc[list] ??= [];
+      return JSON.stringify(doc);
+    } catch {
+      return json;
+    }
+  };
+  return { ...row, plan_json: read(row.plan_json, "days"), advisor_json: row.advisor_json && read(row.advisor_json) };
+}
 const TRIP_TYPES = ["oneway", "round", "multicity"] as const;
 
 const PLACE_CATEGORIES = ["sight", "attractions", "landmarks", "food", "nature", "shopping", "nightlife", "other"] as const;
@@ -847,6 +936,41 @@ const TODO_CATEGORIES = ["general", "booking", "documents", "packing", "money"] 
 const BOOKING_KINDS = ["flight", "stay", "train", "bus", "ferry", "car", "activity", "other"] as const;
 const TRANSPORTS = ["", "transit", "car", "walk", "taxi", "mixed"] as const;
 const ITEM_KINDS = ["visit", "meal", "transit", "rest", "checkin", "checkout", "flight", "other"] as const;
+
+// One row of an import, whoever wrote it. The preview, the import it leads to and a pasted
+// conversation all use these, so what the preview shows is exactly what gets stored. A value that
+// can't be read is left blank rather than failing the whole import over one field.
+const tripFields = (t: any) => ({
+  name: str(t?.name), trip_type: oneOf(t?.trip_type, ["", ...TRIP_TYPES], ""),
+  start_date: isoOrNull(t?.start_date), end_date: isoOrNull(t?.end_date),
+  home_city: str(t?.home_city), budget: numOrNull(t?.budget), currency: currencyCode(t?.currency),
+});
+const legRow = (l: any, unnamed: string) => ({
+  ...located({ lat: l.lat, lng: l.lng }), city: str(l.city) || unnamed, country: str(l.country),
+  airport: str(l.airport).toUpperCase().slice(0, 3), transport: oneOf(l.transport, TRANSPORTS, ""),
+  arrive_date: isoOrNull(l.arrive_date), arrive_time: hhmm(l.arrive_time),
+  depart_date: isoOrNull(l.depart_date), depart_time: hhmm(l.depart_time),
+});
+const placeRow = (p: any) => ({
+  ...located({ lat: p.lat, lng: p.lng }), name: str(p.name) || "Unnamed", city: str(p.city),
+  category: oneOf(p.category, PLACE_CATEGORIES, "sight"), priority: oneOf(p.priority, PRIORITIES, "want"),
+  duration_min: minutes(p.duration_min, 90), notes: str(p.notes),
+});
+const todoRow = (t: any) => ({
+  text: str(t.text) || "?", category: oneOf(t.category, TODO_CATEGORIES, "general"), due_date: isoOrNull(t.due_date),
+});
+const bookingRow = (b: any) => {
+  // An amount that can't be read ("€120", or 120 in "€") isn't guessed at, and isn't lost either: it
+  // goes in the notes as written. Kept with the trip's own currency, it would be a wrong price.
+  const currency = currencyCode(b.currency);
+  const written = [b.cost, b.currency].map(str).filter(Boolean).join(" ");
+  const cost = currency || !str(b.currency) ? numOrNull(b.cost) : null;
+  return {
+    kind: oneOf(b.kind, BOOKING_KINDS, "other"), title: str(b.title) || "?", city: str(b.city), ref: str(b.ref),
+    date: isoOrNull(b.date), end_date: isoOrNull(b.end_date), cost, currency,
+    notes: [str(b.notes), cost == null && str(b.cost) ? `Cost: ${written}` : ""].filter(Boolean).join("\n"),
+  };
+};
 
 /**
  * The day-by-day plan from a direct import, in the shape PlanTab reads. Visits name their place by
@@ -858,21 +982,21 @@ function importedPlan(plan: any, placeIdByName: Map<string, number>): object | n
   const days = plan.days
     .filter((d: any) => isoOrNull(d?.date))
     .map((d: any) => ({
-      date: d.date,
+      date: isoOrNull(d.date),
       city: str(d.city),
       wake_time: hhmm(d.wake_time) || "08:00",
       ...(hhmm(d.alarm_time) ? { alarm_time: hhmm(d.alarm_time) } : {}),
       ...(str(d.alarm_reason) ? { alarm_reason: str(d.alarm_reason) } : {}),
       summary: str(d.summary),
-      items: (Array.isArray(d.items) ? d.items : []).map((it: any) => ({
-        time: hhmm(it?.time) || "09:00",
-        kind: oneOf(it?.kind, ITEM_KINDS, "other"),
-        title: str(it?.title) || "Untitled",
-        place_id: str(it?.place) ? placeIdByName.get(str(it.place).toLowerCase()) ?? null : null,
-        duration_min: minutes(it?.duration_min, 60),
-        details: str(it?.details),
-        tip: str(it?.tip),
-        note: str(it?.note),
+      items: rowsOf(d.items, "title").map((it) => ({
+        time: hhmm(it.time) || str(it.time) || "09:00",
+        kind: oneOf(it.kind, ITEM_KINDS, "other"),
+        title: str(it.title) || "Untitled",
+        place_id: str(it.place) ? placeIdByName.get(str(it.place).toLowerCase()) ?? null : null,
+        duration_min: minutes(it.duration_min, 60),
+        details: str(it.details),
+        tip: str(it.tip),
+        note: str(it.note),
       })),
       warnings: (Array.isArray(d.warnings) ? d.warnings : []).map(str).filter(Boolean),
     }));
@@ -895,51 +1019,49 @@ api.post("/import/conversation", wrap(async (req, res) => {
   const roomId = req.body.room_id ? Number(req.body.room_id) : defaultRoomId(req.user.id);
   if (!roomIdsForUser(req.user.id).includes(roomId)) throw Object.assign(new Error("Not a member of that room"), { status: 403 });
 
+  const trip = tripFields(t);
   const tx = db.transaction(() => {
     const r = db.prepare(
       `INSERT INTO trips (name, trip_type, start_date, end_date, home_city, home_airport, budget, currency, notes, room_id)
        VALUES (?,?,?,?,?,?,?,?,?,?)`
     ).run(
-      t.name || "Imported trip", oneOf(t.trip_type, TRIP_TYPES, "round"), t.start_date ?? null, t.end_date ?? null,
-      t.home_city ?? "", str(t.home_airport).toUpperCase().slice(0, 3), t.budget ?? null, t.currency ?? "USD",
-      t.notes ?? "", roomId
+      trip.name || "Imported trip", trip.trip_type || "round", trip.start_date, trip.end_date,
+      trip.home_city, str(t.home_airport).toUpperCase().slice(0, 3), trip.budget, trip.currency || "USD",
+      str(t.notes), roomId
     );
     const tripId = Number(r.lastInsertRowid);
     const legIdByCity = new Map<string, number>();
-    (t.legs || []).forEach((l: any, i: number) => {
+    rowsOf(t.legs, "city").map((l, i) => legRow(l, `Leg ${i + 1}`)).forEach((l, i) => {
       const lr = db.prepare(
         `INSERT INTO legs (trip_id, seq, city, country, arrive_date, arrive_time, depart_date, depart_time, lat, lng, airport, transport)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
       ).run(
-        tripId, i, l.city || `Leg ${i + 1}`, l.country || "",
-        l.arrive_date ?? null, hhmm(l.arrive_time), l.depart_date ?? null, hhmm(l.depart_time),
-        l.lat ?? null, l.lng ?? null, str(l.airport).toUpperCase().slice(0, 3), oneOf(l.transport, TRANSPORTS, "")
+        tripId, i, l.city, l.country, l.arrive_date, l.arrive_time, l.depart_date, l.depart_time,
+        l.lat, l.lng, l.airport, l.transport
       );
-      legIdByCity.set((l.city || "").toLowerCase(), Number(lr.lastInsertRowid));
+      legIdByCity.set(norm(l.city), Number(lr.lastInsertRowid));
     });
     const placeIdByName = new Map<string, number>();
-    for (const pl of t.places || []) {
+    for (const pl of rowsOf(t.places, "name").map(placeRow)) {
       const pr = db.prepare(
         `INSERT INTO places (trip_id, leg_id, name, category, lat, lng, duration_min, priority, notes, source) VALUES (?,?,?,?,?,?,?,?,?,'ai')`
       ).run(
-        tripId, legIdByCity.get((pl.city || "").toLowerCase()) ?? null, pl.name || "Unnamed",
-        oneOf(pl.category, PLACE_CATEGORIES, "sight"), pl.lat ?? null, pl.lng ?? null, minutes(pl.duration_min, 90),
-        oneOf(pl.priority, PRIORITIES, "want"), pl.notes ?? ""
+        tripId, legIdByCity.get(norm(pl.city)) ?? null, pl.name, pl.category, pl.lat, pl.lng, pl.duration_min,
+        pl.priority, pl.notes
       );
-      if (str(pl.name)) placeIdByName.set(str(pl.name).toLowerCase(), Number(pr.lastInsertRowid));
+      placeIdByName.set(pl.name.toLowerCase(), Number(pr.lastInsertRowid));
     }
-    for (const td of t.todos || []) {
+    for (const td of rowsOf(t.todos, "text").map(todoRow)) {
       db.prepare(`INSERT INTO todos (trip_id, text, category, due_date, source) VALUES (?,?,?,?,'ai')`)
-        .run(tripId, td.text || "?", oneOf(td.category, TODO_CATEGORIES, "general"), td.due_date ?? null);
+        .run(tripId, td.text, td.category, td.due_date);
     }
-    for (const bk of t.bookings || []) {
+    for (const bk of rowsOf(t.bookings, "title").map(bookingRow)) {
       db.prepare(
         `INSERT INTO bookings (trip_id, leg_id, kind, title, date, end_date, cost, currency, ref, notes, source)
          VALUES (?,?,?,?,?,?,?,?,?,?,'ai')`
       ).run(
-        tripId, legIdByCity.get((bk.city || "").toLowerCase()) ?? null, oneOf(bk.kind, BOOKING_KINDS, "other"),
-        bk.title || "?", bk.date ?? null, bk.end_date ?? null, numOrNull(bk.cost),
-        str(bk.currency).toUpperCase().slice(0, 3) || t.currency || "USD", str(bk.ref), bk.notes ?? ""
+        tripId, legIdByCity.get(norm(bk.city)) ?? null, bk.kind, bk.title, bk.date, bk.end_date, bk.cost,
+        bk.currency || trip.currency || "USD", bk.ref, bk.notes
       );
     }
     // Only a direct import can carry a plan: the LLM extractor proposes trip data, never a schedule.
@@ -965,7 +1087,7 @@ api.post("/import/conversation", wrap(async (req, res) => {
 const norm = (s: unknown) => String(s ?? "").trim().toLowerCase();
 
 /** Trip fields an import may fill in. It fills blanks — it never corrects what you chose. */
-const TRIP_FILLABLE = ["name", "trip_type", "start_date", "end_date", "home_city", "budget", "currency"];
+const TRIP_FILLABLE = ["name", "trip_type", "start_date", "end_date", "home_city", "budget", "currency"] as const;
 
 /**
  * Whether a trip field still holds nothing the user actually chose. Three of these arrive with a
@@ -1003,29 +1125,34 @@ api.post("/trips/:id/import/preview", wrap(async (req, res) => {
   const todoTexts = new Set((db.prepare("SELECT text FROM todos WHERE trip_id = ?").all(tripId) as any[]).map((t) => norm(t.text)));
   const bookingKeys = new Set((b.bookings as any[]).map((bk) => `${norm(bk.title)}|${bk.date || ""}`));
 
-  const legs = (out.legs || []).map((l: any) => {
+  const legs = rowsOf(out?.legs, "city").map((l) => legRow(l, "New city")).map((l) => {
     const match = legByCity.get(norm(l.city));
-    return { ...l, arrive_time: hhmm(l.arrive_time), depart_time: hhmm(l.depart_time), exists: !!match, leg_id: match?.id ?? null };
+    return { ...l, exists: !!match, leg_id: match?.id ?? null };
   });
-  const places = (out.places || []).map((p2: any) => ({ ...p2, exists: placeNames.has(norm(p2.name)) }));
-  const todos = (out.todos || []).map((t: any) => ({ ...t, exists: todoTexts.has(norm(t.text)) }));
-  const bookings = (out.bookings || []).map((bk: any) => ({ ...bk, exists: bookingKeys.has(`${norm(bk.title)}|${bk.date || ""}`) }));
+  const places = rowsOf(out?.places, "name").map((p2) => {
+    const place = placeRow(p2);
+    return { ...place, existing_leg_id: numOrNull(p2.existing_leg_id), exists: placeNames.has(norm(place.name)) };
+  });
+  const todos = rowsOf(out?.todos, "text").map(todoRow).map((t) => ({ ...t, exists: todoTexts.has(norm(t.text)) }));
+  const bookings = rowsOf(out?.bookings, "title").map(bookingRow)
+    .map((bk) => ({ ...bk, exists: bookingKeys.has(`${norm(bk.title)}|${bk.date || ""}`) }));
 
   // Trip-level values are only ever offered for fields the trip hasn't got yet — filling blanks,
   // never correcting the user. Enforced again on apply, so a stale preview can't overwrite either.
   const trip: any = b.trip;
-  const tripFields: Record<string, any> = {};
+  const offered = tripFields(out?.trip);
+  const blanks: Record<string, any> = {};
   for (const f of TRIP_FILLABLE) {
-    const v = (out.trip || {})[f];
-    if (v === null || v === undefined || v === "") continue;
-    if (isUnsetTripField(f, trip[f])) tripFields[f] = v;
+    const v = offered[f];
+    if (v === null || v === "") continue;
+    if (isUnsetTripField(f, trip[f])) blanks[f] = v;
   }
 
   res.json({
-    summary: out.summary || "",
-    trip: tripFields,
+    summary: str(out?.summary),
+    trip: blanks,
     legs, places, todos, bookings,
-    notes: out.notes || "",
+    notes: str(out?.notes),
   });
 }));
 
@@ -1041,9 +1168,10 @@ api.post("/trips/:id/import/apply", wrap((req, res) => {
   const tx = db.transaction(() => {
     const cols: string[] = [];
     const vals: any[] = [];
+    const fill = tripFields(body.trip);
     for (const f of TRIP_FILLABLE) {
-      const v = body.trip?.[f];
-      if (v === null || v === undefined || v === "") continue;
+      const v = fill[f];
+      if (v === null || v === "") continue;
       // Same rule as the preview, re-checked against the trip as it is right now — a preview
       // left open while the trip was edited elsewhere must not overwrite the newer value.
       if (!isUnsetTripField(f, trip[f])) continue;
@@ -1053,50 +1181,54 @@ api.post("/trips/:id/import/apply", wrap((req, res) => {
     if (cols.length) {
       db.prepare(`UPDATE trips SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`).run(...vals, tripId);
     }
-    if (body.notes) {
-      const merged = [trip.notes, String(body.notes)].filter(Boolean).join("\n\n");
+    if (str(body.notes)) {
+      const merged = [trip.notes, str(body.notes)].filter(Boolean).join("\n\n");
       db.prepare("UPDATE trips SET notes = ? WHERE id = ?").run(merged, tripId);
     }
 
     // Legs first: places and bookings below resolve their city against the finished set, so a
     // place can attach to a city that only exists because this same apply just created it.
     let seq = (db.prepare("SELECT COALESCE(MAX(seq), -1) AS m FROM legs WHERE trip_id = ?").get(tripId) as { m: number }).m;
-    for (const l of body.legs || []) {
+    for (const l of rowsOf(body.legs, "city").map((l) => legRow(l, "New city"))) {
       db.prepare(
         `INSERT INTO legs (trip_id, seq, city, country, arrive_date, arrive_time, depart_date, depart_time, lat, lng)
          VALUES (?,?,?,?,?,?,?,?,?,?)`
       ).run(
-        tripId, ++seq, l.city || "New city", l.country || "", l.arrive_date ?? null, hhmm(l.arrive_time),
-        l.depart_date ?? null, hhmm(l.depart_time), l.lat ?? null, l.lng ?? null
+        tripId, ++seq, l.city, l.country, l.arrive_date, l.arrive_time, l.depart_date, l.depart_time, l.lat, l.lng
       );
       added.legs++;
     }
     const legIdByCity = new Map(
       (db.prepare("SELECT id, city FROM legs WHERE trip_id = ?").all(tripId) as any[]).map((l) => [norm(l.city), l.id])
     );
+    // A city id the model made up fails the whole import, and one from another trip hides the place
+    // from the Places list: only this trip's own ids count, otherwise the city's name decides.
+    const ownLegs = new Set(legIdByCity.values());
 
-    for (const p of body.places || []) {
+    for (const raw of rowsOf(body.places, "name")) {
+      const p = placeRow(raw);
+      const legId = [raw.leg_id, raw.existing_leg_id].map(numOrNull).find((id) => ownLegs.has(id));
       db.prepare(
         `INSERT INTO places (trip_id, leg_id, name, category, lat, lng, duration_min, priority, notes, source)
          VALUES (?,?,?,?,?,?,?,?,?,'ai')`
       ).run(
-        tripId, p.leg_id ?? p.existing_leg_id ?? legIdByCity.get(norm(p.city)) ?? null, p.name || "Unnamed",
-        p.category || "sight", p.lat ?? null, p.lng ?? null, p.duration_min ?? 90, p.priority || "want", p.notes ?? ""
+        tripId, legId ?? legIdByCity.get(norm(p.city)) ?? null, p.name, p.category, p.lat, p.lng, p.duration_min,
+        p.priority, p.notes
       );
       added.places++;
     }
-    for (const t of body.todos || []) {
+    for (const t of rowsOf(body.todos, "text").map(todoRow)) {
       db.prepare(`INSERT INTO todos (trip_id, text, category, due_date, source) VALUES (?,?,?,?,'ai')`)
-        .run(tripId, t.text || "?", t.category || "general", t.due_date ?? null);
+        .run(tripId, t.text, t.category, t.due_date);
       added.todos++;
     }
-    for (const bk of body.bookings || []) {
+    for (const bk of rowsOf(body.bookings, "title").map(bookingRow)) {
       db.prepare(
         `INSERT INTO bookings (trip_id, leg_id, kind, title, ref, date, end_date, cost, currency, notes, source)
          VALUES (?,?,?,?,?,?,?,?,?,?,'ai')`
       ).run(
-        tripId, legIdByCity.get(norm(bk.city)) ?? null, bk.kind || "other", bk.title || "?", bk.ref ?? "",
-        bk.date ?? null, bk.end_date ?? null, bk.cost ?? null, bk.currency || trip.currency || "USD", bk.notes ?? ""
+        tripId, legIdByCity.get(norm(bk.city)) ?? null, bk.kind, bk.title, bk.ref, bk.date, bk.end_date, bk.cost,
+        bk.currency || trip.currency || "USD", bk.notes
       );
       added.bookings++;
     }
@@ -1136,12 +1268,12 @@ async function gplacesSearch(query: string, key: string): Promise<GPlace[]> {
   const text = await res.text();
   if (!res.ok) throw Object.assign(new Error(`Google Places error (${res.status}): ${text.slice(0, 300)}`), { status: 502 });
   const data: any = JSON.parse(text);
-  return (data.places || []).map((p: any) => ({
+  return (data.places || []).map((p: any) => located({
     place_id: p.id,
     name: p.displayName?.text || "",
     address: p.formattedAddress || "",
-    lat: p.location?.latitude ?? null,
-    lng: p.location?.longitude ?? null,
+    lat: p.location?.latitude,
+    lng: p.location?.longitude,
     photo_ref: p.photos?.[0]?.name || "",
   }));
 }
@@ -1192,10 +1324,13 @@ api.post("/trips/:id/fetch-photos", wrap(async (req, res) => {
       const results = await gplacesSearch(city ? `${p.name}, ${city}` : p.name, key);
       const hit = results[0];
       if (!hit) continue;
-      db.prepare(
-        `UPDATE places SET google_place_id = ?, photo_ref = ?,
-           lat = COALESCE(lat, ?), lng = COALESCE(lng, ?) WHERE id = ?`
-      ).run(hit.place_id, hit.photo_ref, hit.lat, hit.lng, p.id);
+      db.prepare("UPDATE places SET google_place_id = ?, photo_ref = ? WHERE id = ?").run(hit.place_id, hit.photo_ref, p.id);
+      // Both halves or neither: one of each is a point that neither source meant. Read again, not
+      // from `b`, because somebody may have pinned the place while the search was out.
+      const at: any = db.prepare("SELECT lat, lng FROM places WHERE id = ?").get(p.id);
+      if (at && located(at).lat == null && hit.lat != null) {
+        db.prepare("UPDATE places SET lat = ?, lng = ? WHERE id = ?").run(hit.lat, hit.lng, p.id);
+      }
       updated++;
     } catch {
       /* skip places Google can't find */
@@ -1224,16 +1359,8 @@ function parseTakeoutSavedPlaces(raw: any): { items: ImportCandidate[]; skipped:
     const loc = props.location || {};
     const name: string = loc.name || loc.address || props.google_maps_url || "";
     if (!name) { skipped++; continue; }
-    const coords = f?.geometry?.coordinates;
-    const lng = Array.isArray(coords) ? Number(coords[0]) : null;
-    const lat = Array.isArray(coords) ? Number(coords[1]) : null;
-    items.push({
-      name,
-      address: loc.address || "",
-      lat: Number.isFinite(lat) ? lat : null,
-      lng: Number.isFinite(lng) ? lng : null,
-      gmaps_url: props.google_maps_url || "",
-    });
+    const at = f?.geometry?.coordinates; // [lng, lat]
+    items.push(located({ name, address: loc.address || "", lat: at?.[1], lng: at?.[0], gmaps_url: props.google_maps_url || "" }));
   }
   return { items, skipped };
 }
@@ -1301,16 +1428,16 @@ function nearestLegId(legs: LegPoint[], lat: number | null, lng: number | null):
 api.post(`/trips/:id/places/assign-legs`, wrap((req, res) => {
   const tripId = Number(req.params.id);
   assertTripWrite(req.user.id, tripId);
-  const legs = db.prepare("SELECT id, lat, lng FROM legs WHERE trip_id = ?").all(tripId) as LegPoint[];
+  const legs = (db.prepare("SELECT id, lat, lng FROM legs WHERE trip_id = ?").all(tripId) as LegPoint[]).map(located);
 
   // Default target is everything not tagged yet — the case that actually hurts after an import.
   const ids: number[] = Array.isArray(req.body.place_ids) ? req.body.place_ids.map(Number) : [];
-  const targets = (ids.length
+  const targets = ((ids.length
     ? db.prepare(
         `SELECT id, lat, lng FROM places WHERE trip_id = ? AND id IN (${ids.map(() => "?").join(",")})`
       ).all(tripId, ...ids)
     : db.prepare("SELECT id, lat, lng FROM places WHERE trip_id = ? AND leg_id IS NULL").all(tripId)) as
-    { id: number; lat: number | null; lng: number | null }[];
+    { id: number; lat: number | null; lng: number | null }[]).map(located);
 
   const auto = req.body.mode === "auto";
   const explicit = req.body.leg_id === null || req.body.leg_id === undefined ? null : Number(req.body.leg_id);
@@ -1338,14 +1465,17 @@ api.post(`/trips/:id/places/assign-legs`, wrap((req, res) => {
 api.post(`/trips/:id/places/import`, wrap((req, res) => {
   const tripId = Number(req.params.id);
   assertTripWrite(req.user.id, tripId);
-  const items: ImportCandidate[] = Array.isArray(req.body.items) ? req.body.items : [];
+  const items: ImportCandidate[] = rowsOf(req.body.items, "name").map((it) => ({
+    ...located({ lat: it.lat, lng: it.lng }), name: str(it.name) || "Unnamed", address: str(it.address),
+    note: typeof it.note === "string" ? it.note : undefined, gmaps_url: str(it.gmaps_url),
+  }));
   const category = typeof req.body.category === "string" ? req.body.category : "other";
   if (items.length === 0) throw Object.assign(new Error("No places selected"), { status: 400 });
 
   // An import used to land everything untagged, which is the worst possible starting point for a
   // 97-place list. "auto" tags each one with its nearest located city as it goes; an explicit id
   // puts the whole batch in one city; null keeps the old behaviour.
-  const legs = db.prepare("SELECT id, lat, lng FROM legs WHERE trip_id = ?").all(tripId) as LegPoint[];
+  const legs = (db.prepare("SELECT id, lat, lng FROM legs WHERE trip_id = ?").all(tripId) as LegPoint[]).map(located);
   const auto = req.body.leg_id === "auto";
   const explicitLeg = auto || req.body.leg_id == null ? null : Number(req.body.leg_id);
   if (explicitLeg !== null && !legs.some((l) => l.id === explicitLeg)) {

@@ -151,7 +151,7 @@ export default function App() {
   }, [selectedId]);
   // Tab is deep-linkable via the URL hash (e.g. /#Plan) and kept in sync for reload/PWA re-entry
   const [tab, setTab] = useState<Tab>(() => {
-    const h = decodeURIComponent(window.location.hash.slice(1));
+    const h = window.location.hash.slice(1); // not decoded, as above: "#%" took the whole app down
     // The Map tab was folded into Places — send old bookmarks/PWA shortcuts there.
     if (h === "Map") return "Places";
     return (TABS as readonly string[]).includes(h) ? (h as Tab) : "Overview";
@@ -518,12 +518,17 @@ export default function App() {
   // Plan watcher: when the trip data changes (places added on the map, legs edited, …)
   // and auto-replan is on, regenerate the daily schedule after a short quiet period. Never from
   // the copy: whether the plan is out of date is known once the trip has been read live again.
+  // One failed try per change: a provider that was down, or an answer that couldn't be used, was
+  // asked for again every few seconds for as long as the app stayed open, each time at a price.
+  const replanned = useRef("");
+  const change = `${detail?.trip.id}:${detail?.trip.plan_version}`;
+  const replanFailed = planJob?.status === "error" && replanned.current === change;
   useEffect(() => {
-    if (!planOutdated || !autoReplan || !llmReady || busy || ro) return;
+    if (!planOutdated || !autoReplan || !llmReady || busy || ro || replanFailed) return;
     if (replanTimer.current) window.clearTimeout(replanTimer.current);
-    replanTimer.current = window.setTimeout(() => { void generatePlan(); }, 4000);
+    replanTimer.current = window.setTimeout(() => { replanned.current = change; void generatePlan(); }, 4000);
     return () => { if (replanTimer.current) window.clearTimeout(replanTimer.current); };
-  }, [planOutdated, autoReplan, llmReady, busy, ro, detail?.trip.plan_version, generatePlan]);
+  }, [planOutdated, autoReplan, llmReady, busy, ro, change, replanFailed, generatePlan]);
 
   // Read-only, these say so before asking anything (prompt, confirm) that couldn't be acted on.
   async function createTrip() {
@@ -734,7 +739,7 @@ export default function App() {
             Plan is out of date with your latest changes.
             {/* Read-only, auto re-planning waits for the live trip (the plan watcher above). */}
             {llmReady
-              ? autoReplan
+              ? autoReplan && !replanFailed
                 ? (ro ? "" : " Auto re-planning shortly…")
                 : <button className={`inline${unavailable(ro)}`} aria-disabled={ro || undefined}
                     onClick={generatePlan}>Regenerate now</button>

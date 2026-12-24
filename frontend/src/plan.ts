@@ -70,12 +70,16 @@ export function eachDate(start: string, end: string): string[] {
   return out;
 }
 
-/** The full span of the trip: its own dates, widened by any leg that falls outside them. */
+/**
+ * The full span of the trip: its own dates, widened by any leg that falls outside them. A date that
+ * isn't one is skipped: an import used to be able to save "TBD", and one such city left the whole
+ * trip without days.
+ */
 export function tripDates(trip: Trip, legs: Leg[]): string[] {
   const all = [
     trip.start_date, trip.end_date,
     ...legs.map((l) => l.arrive_date), ...legs.map((l) => l.depart_date),
-  ].filter((d): d is string => !!d).sort();
+  ].filter((d): d is string => !!d && !!parseDate(d)).sort();
   if (all.length === 0) return [];
   return eachDate(all[0], all[all.length - 1]);
 }
