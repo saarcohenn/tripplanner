@@ -271,7 +271,7 @@ cd frontend && npm install && npm run dev
 # backend tests (no network needed: they bring their own stand-in rates server)
 cd backend && npm test
 
-# frontend tests: two people editing one plan, and saving it on a bad line (no browser needed)
+# frontend tests: two people editing one plan, saving on a bad line, exchange rates (no browser needed)
 cd frontend && npm test
 ```
 

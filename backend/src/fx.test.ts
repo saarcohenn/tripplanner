@@ -407,6 +407,18 @@ test("today's rates: with their source down, the last ones kept stand in for up 
     assert.deepEqual([old.rates.ILS, old.as_of], [3.9, "2026-12-01T00:00:00.000Z"]);
     keep(8 * 24);
     await assert.rejects(fx.getLatest("CHF", "lena"), (e: Error & { status?: number }) => e.status === 502);
+    // The source saying once that it doesn't know a code it has had rates for changes nothing.
+    down = false;
+    mock.timers.tick(61_000);
+    LATEST_CODES.splice(LATEST_CODES.indexOf("CHF"), 1);
+    keep(13);
+    assert.equal((await fx.getLatest("CHF", "lena")).rates.ILS, 3.9);
+    assert.equal((await fx.getLatest("CHF", "lena")).rates.ILS, 3.9, "nor within the hour after");
+    LATEST_CODES.push("CHF");
+    down = true;
+    mock.timers.tick(2 * 3600_000);
+    keep(13);
+    assert.equal((await fx.getLatest("CHF", "lena")).rates.ILS, 3.9, "nor at the next outage");
     // Back, and past the minute's pause: asked again, not served from the old answer.
     down = false;
     keep(13);

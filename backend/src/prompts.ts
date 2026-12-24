@@ -397,7 +397,8 @@ Extract the trip as JSON with this exact shape:
   "todos": [ { "text": "string", "category": "general|booking|documents|packing|money", "due_date": "YYYY-MM-DD or null" } ],
   "bookings": [
     { "kind": "flight|stay|train|bus|ferry|other", "title": "string", "date": "YYYY-MM-DD or null",
-      "end_date": "YYYY-MM-DD or null", "city": "leg city or null", "cost": number or null, "notes": "" }
+      "end_date": "YYYY-MM-DD or null", "city": "leg city or null", "cost": number or null,
+      "currency": "3-letter code of the currency that cost is stated in, or null", "notes": "" }
   ]
 }`,
   };

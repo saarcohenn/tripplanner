@@ -158,7 +158,7 @@ test("one odd value doesn't fail a direct import, and nothing readable is lost",
   assert.equal(r.status, 200, r.body.error);
   const id = r.body.trip_id;
   const pick = (table: string, cols: string) => all(`SELECT ${cols} FROM ${table} WHERE trip_id = ? ORDER BY id`, id).map((row) => Object.values(row));
-  assert.deepEqual(Object.values(get("SELECT name, budget, notes FROM trips WHERE id = ?", id)), ["Imported trip", null, "One\nTwo"]);
+  assert.deepEqual(Object.values(get("SELECT name, budget, notes FROM trips WHERE id = ?", id)), ["Imported trip", null, "One\nTwo\nBudget: €2000"]);
   assert.deepEqual(pick("legs", "city, arrive_date, arrive_time, depart_date"), [["Rome", "2026-12-01", "09:30", null], ["Paris", null, "", null]]);
   assert.deepEqual(pick("places", "name, duration_min, category, priority, notes"), [["Forum", 90, "sight", "want", ""]]);
   assert.deepEqual(pick("todos", "text, due_date"), [["Book flights", null], ["Pack", null]]);
@@ -167,6 +167,48 @@ test("one odd value doesn't fail a direct import, and nothing readable is lost",
   ]);
   const plan = JSON.parse(get("SELECT plan_json FROM plans WHERE trip_id = ?", id).plan_json);
   assert.deepEqual(plan.days.map((d: any) => d.items.map((it: any) => `${it.time} ${it.title}`)), [["07:30 Walk", "7:30 AM Coffee"]]);
+});
+
+test("a price or a budget is never stored in a currency it wasn't written in", async () => {
+  const budget = async (t: object) => {
+    const { body } = await paste({ name: "Rome", ...t });
+    return Object.values(get("SELECT budget, currency, notes FROM trips WHERE id = ?", body.trip_id));
+  };
+  assert.deepEqual(await budget({ budget: 5000, currency: "€", notes: "Slow days" }), [null, "USD", "Slow days\nBudget: 5000 €"]);
+  assert.deepEqual(await budget({ budget: 5000, currency: "yen" }), [null, "USD", "Budget: 5000 yen"]);
+  assert.deepEqual(await budget({ budget: 5000, currency: "eur" }), [5000, "EUR", ""]);
+  assert.deepEqual(await budget({ budget: 5000, currency: "NIS" }), [5000, "ILS", ""]);
+  assert.deepEqual(await budget({ budget: 5000 }), [5000, "USD", ""]);
+
+  // The AI is asked for a booking's own currency, and one without is in the trip's: the one it has now.
+  const { importPrompt, mergePrompt } = await import("./prompts.js");
+  for (const p of [importPrompt("x"), mergePrompt({ trip: {}, legs: [], places: [], bookings: [] } as any, "x")]) {
+    assert.match(p.user.slice(p.user.indexOf('"bookings"')), /"currency"/);
+  }
+  const id = await newTrip();
+  await call("POST", `/trips/${id}/import/apply`, {
+    trip: { budget: 3000, currency: "EUR" },
+    bookings: [{ title: "Hotel", cost: 400 }, { title: "Bus", cost: 9, currency: "GBP" }],
+  });
+  assert.deepEqual(
+    all("SELECT cost, currency FROM bookings WHERE trip_id = ? ORDER BY id", id).map((b) => Object.values(b)),
+    [[400, "EUR"], [9, "GBP"]],
+  );
+});
+
+test("a to-do added by an import leaves the plan up to date; whatever the planner hears of doesn't", async () => {
+  const id = await newTrip();
+  const version = () => get("SELECT plan_version FROM trips WHERE id = ?", id).plan_version;
+  let v = version();
+  await call("POST", `/trips/${id}/import/apply`, { todos: [{ text: "Pack" }] });
+  assert.equal(version(), v);
+  for (const body of [
+    { places: [{ name: "Forum" }] }, { legs: [{ city: "Rome" }] }, { bookings: [{ title: "Hotel" }] },
+    { notes: "Slow days" }, { trip: { start_date: "2026-12-01" } },
+  ]) {
+    await call("POST", `/trips/${id}/import/apply`, body);
+    assert.equal(version(), ++v, JSON.stringify(body));
+  }
 });
 
 test("an imported place only takes a city of its own trip", async () => {

@@ -244,8 +244,10 @@ db.prepare(
 function addColumn(table: string, ddl: string) {
   try {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
-  } catch {
-    /* column already exists */
+  } catch (e) {
+    // Every start after the first: it's there already. Anything else (a locked file, a full disk) stops
+    // the start, and Docker tries again: without the column, every save that uses it would fail.
+    if (!/duplicate column name/i.test(String(e))) throw e;
   }
 }
 addColumn("trips", "stage TEXT NOT NULL DEFAULT 'collect'"); // collect | planned

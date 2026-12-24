@@ -47,7 +47,11 @@ export function parseSidCookie(req: { headers: { cookie?: string } }): string | 
   const cookie = req.headers.cookie;
   if (!cookie) return null;
   const match = cookie.split(";").map((c) => c.trim()).find((c) => c.startsWith("sid="));
-  return match ? decodeURIComponent(match.slice(4)) : null;
+  try {
+    return match ? decodeURIComponent(match.slice(4)) : null;
+  } catch {
+    return null; // "%zz", from something else at this address: not signed in, instead of an error on every page
+  }
 }
 
 export function setSidCookie(res: { setHeader: (name: string, value: string) => void }, token: string) {

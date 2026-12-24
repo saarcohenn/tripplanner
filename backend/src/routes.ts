@@ -248,12 +248,20 @@ function getBundle(tripId: number): TripBundle {
   return { trip, legs, places, bookings };
 }
 
-/** The room a new trip/import lands in when the caller doesn't pick one: their own personal room. */
-function defaultRoomId(userId: number): number {
-  const room = db.prepare("SELECT room_id FROM room_members WHERE user_id = ? ORDER BY room_id LIMIT 1").get(userId) as { room_id: number } | undefined;
+/** The room a new trip or an import goes to: the one asked for, else the first this account may change
+ *  trips in. In one it can only view, its maker couldn't change or delete the trip they just made. */
+function roomForNew(userId: number, asked: unknown): number {
+  const rooms = db.prepare("SELECT room_id FROM room_members WHERE user_id = ? AND role != 'viewer' ORDER BY room_id")
+    .all(userId) as { room_id: number }[];
+  const room = asked ? rooms.find((r) => r.room_id === Number(asked)) : rooms[0];
+  if (!room && asked) throw Object.assign(new Error("You need edit access in that room"), { status: 403 });
   if (!room) throw Object.assign(new Error("No room available for this account"), { status: 400 });
   return room.room_id;
 }
+
+/** For once(): whether what an earlier save added is still there. */
+const still = (table: string, id = "id") => (added: any) =>
+  !!db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(added[id]);
 
 // ---------- trips (scoped to rooms the caller belongs to) ----------
 api.get("/trips", wrap((req, res) => {
@@ -277,13 +285,12 @@ api.get("/trips", wrap((req, res) => {
 api.post("/trips", wrap(once((req, res) => {
   const { name, trip_type = "round", start_date = null, end_date = null, home_city = "", budget = null, currency = "USD", notes = "" } = req.body;
   if (!name) throw Object.assign(new Error("name is required"), { status: 400 });
-  const roomId = req.body.room_id ? Number(req.body.room_id) : defaultRoomId(req.user.id);
-  if (!roomIdsForUser(req.user.id).includes(roomId)) throw Object.assign(new Error("Not a member of that room"), { status: 403 });
+  const roomId = roomForNew(req.user.id, req.body.room_id);
   const r = db.prepare(
     `INSERT INTO trips (name, trip_type, start_date, end_date, home_city, budget, currency, notes, room_id) VALUES (?,?,?,?,?,?,?,?,?)`
   ).run(name, trip_type, start_date, end_date, home_city, budget, currency, notes, roomId);
   res.json(db.prepare("SELECT * FROM trips WHERE id = ?").get(r.lastInsertRowid));
-})));
+}, still("trips"))));
 
 api.get("/trips/:id", wrap((req, res) => {
   assertTripAccess(req.user.id, Number(req.params.id));
@@ -379,7 +386,7 @@ for (const [name, spec] of Object.entries(children)) {
     ).run(tripId, ...cols.map((c) => cellValue(c, body[c])));
     if (spec.affectsPlan) bumpPlanVersion(tripId);
     res.json(db.prepare(`SELECT * FROM ${spec.table} WHERE id = ?`).get(r.lastInsertRowid));
-  })));
+  }, still(spec.table))));
 
   api.put(`/${name}/:id`, wrap((req, res) => {
     const id = Number(req.params.id);
@@ -920,7 +927,13 @@ const minutes = (v: unknown, fallback: number) => {
   const n = numOrNull(v);
   return n != null && n > 0 ? Math.min(Math.round(n), 24 * 60) : fallback;
 };
-const currencyCode = (v: unknown) => /^[A-Z]{3}/.exec(str(v).toUpperCase())?.[0] ?? "";
+// "eur" and "Euro" are EUR, but "yen" isn't YEN: only a code that exists counts, and NIS, as it's written
+// in Israel.
+const CURRENCIES = new Set(Intl.supportedValuesOf("currency"));
+const currencyCode = (v: unknown) => {
+  const code = str(v).slice(0, 3).toUpperCase();
+  return code === "NIS" ? "ILS" : CURRENCIES.has(code) ? code : "";
+};
 const latitude = (v: unknown) => {
   const n = numOrNull(v);
   return n != null && Math.abs(n) <= 90 ? n : null;
@@ -1002,11 +1015,18 @@ const ITEM_KINDS = ["visit", "meal", "transit", "rest", "checkin", "checkout", "
 // One row of an import, whoever wrote it. The preview, the import it leads to and a pasted
 // conversation all use these, so what the preview shows is exactly what gets stored. A value that
 // can't be read is left blank rather than failing the whole import over one field.
-const tripFields = (t: any) => ({
-  name: str(t?.name), trip_type: oneOf(t?.trip_type, ["", ...TRIP_TYPES], ""),
-  start_date: isoOrNull(t?.start_date), end_date: isoOrNull(t?.end_date),
-  home_city: str(t?.home_city), budget: numOrNull(t?.budget), currency: currencyCode(t?.currency),
-});
+const tripFields = (t: any) => {
+  // Like a booking's price below: 5000 in "€" isn't taken for 5000 of whatever the trip's currency is.
+  const currency = currencyCode(t?.currency);
+  return {
+    name: str(t?.name), trip_type: oneOf(t?.trip_type, ["", ...TRIP_TYPES], ""),
+    start_date: isoOrNull(t?.start_date), end_date: isoOrNull(t?.end_date),
+    home_city: str(t?.home_city), budget: currency || !str(t?.currency) ? numOrNull(t?.budget) : null, currency,
+  };
+};
+/** The trip's notes, with the budget as it was written if tripFields couldn't read it. */
+const tripNotes = (notes: unknown, t: any) => [str(notes), tripFields(t).budget == null && str(t?.budget)
+  ? `Budget: ${str(t.budget)} ${currencyCode(t.currency) ? "" : str(t.currency)}`.trim() : ""].filter(Boolean).join("\n");
 const legRow = (l: any, unnamed: string) => ({
   ...located({ lat: l.lat, lng: l.lng }), city: str(l.city) || unnamed, country: str(l.country),
   airport: str(l.airport).toUpperCase().slice(0, 3), transport: oneOf(l.transport, TRANSPORTS, ""),
@@ -1078,8 +1098,7 @@ api.post("/import/conversation", wrap(once(async (req, res) => {
     const raw = await complete(p.system, p.user, cfg, "import", req.user.id);
     t = extractJson<any>(raw);
   }
-  const roomId = req.body.room_id ? Number(req.body.room_id) : defaultRoomId(req.user.id);
-  if (!roomIdsForUser(req.user.id).includes(roomId)) throw Object.assign(new Error("Not a member of that room"), { status: 403 });
+  const roomId = roomForNew(req.user.id, req.body.room_id);
 
   const trip = tripFields(t);
   const tx = db.transaction(() => {
@@ -1089,7 +1108,7 @@ api.post("/import/conversation", wrap(once(async (req, res) => {
     ).run(
       trip.name || "Imported trip", trip.trip_type || "round", trip.start_date, trip.end_date,
       trip.home_city, str(t.home_airport).toUpperCase().slice(0, 3), trip.budget, trip.currency || "USD",
-      str(t.notes), roomId
+      tripNotes(t.notes, t), roomId
     );
     const tripId = Number(r.lastInsertRowid);
     const legIdByCity = new Map<string, number>();
@@ -1139,7 +1158,7 @@ api.post("/import/conversation", wrap(once(async (req, res) => {
   });
   const tripId = tx();
   res.json({ trip_id: tripId, direct: !!direct });
-})));
+}, still("trips", "trip_id"))));
 
 // ---------- adding to a trip that already exists, in prose ----------
 // Two steps on purpose. The LLM call only ever *proposes* — it reads the trip, works out what the
@@ -1214,7 +1233,7 @@ api.post("/trips/:id/import/preview", wrap(async (req, res) => {
     summary: str(out?.summary),
     trip: blanks,
     legs, places, todos, bookings,
-    notes: str(out?.notes),
+    notes: tripNotes(out?.notes, out?.trip),
   });
 }));
 
@@ -1243,6 +1262,7 @@ api.post("/trips/:id/import/apply", wrap(once((req, res) => {
     if (cols.length) {
       db.prepare(`UPDATE trips SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`).run(...vals, tripId);
     }
+    const currency = (cols.includes("currency") && fill.currency) || trip.currency || "USD";
     if (str(body.notes)) {
       const merged = [trip.notes, str(body.notes)].filter(Boolean).join("\n\n");
       db.prepare("UPDATE trips SET notes = ? WHERE id = ?").run(merged, tripId);
@@ -1290,13 +1310,15 @@ api.post("/trips/:id/import/apply", wrap(once((req, res) => {
          VALUES (?,?,?,?,?,?,?,?,?,?,'ai')`
       ).run(
         tripId, legIdByCity.get(norm(bk.city)) ?? null, bk.kind, bk.title, bk.ref, bk.date, bk.end_date, bk.cost,
-        bk.currency || trip.currency || "USD", bk.notes
+        bk.currency || currency, bk.notes
       );
       added.bookings++;
     }
+    return cols.length > 0 || !!str(body.notes);
   });
-  tx();
-  bumpPlanVersion(tripId);
+  const changed = tx();
+  // The planner never hears of a to-do: one alone leaves the plan up to date, as it does on its own page.
+  if (changed || added.legs || added.places || added.bookings) bumpPlanVersion(tripId);
   res.json({ added });
 })));
 

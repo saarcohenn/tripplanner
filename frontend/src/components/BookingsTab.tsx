@@ -345,7 +345,7 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
                 {foreign && (
                   <p className="hint">
                     {rowHint(converted, b.currency, home)}
-                    {!b.paid_date && converted.basis.kind === "today" && " — add the day you paid to use that day's rate"}
+                    {!b.paid_date && converted.basis.kind === "today" && " — add the day you paid to use that day's rate, if one is published"}
                   </p>
                 )}
                 <div className="row wrap">

@@ -402,7 +402,11 @@ export function getLatest(base: string, user = ""): Promise<Latest> {
       if (Date.now() - kept.ts < LATEST_TTL_MS) return Promise.resolve(kept);
     } catch { /* refetch */ }
   }
-  if (Date.now() - (unknownSince.get(base) ?? -Infinity) < UNKNOWN_TTL_MS) return Promise.reject(upstreamError());
+  // Rates kept for a code prove that the source knew it: they're lent whatever it answers now.
+  const lent = kept?.rates && Date.now() - kept.ts < LATEST_KEPT_MS ? kept : null;
+  if (Date.now() - (unknownSince.get(base) ?? -Infinity) < UNKNOWN_TTL_MS) {
+    return lent ? Promise.resolve(lent) : Promise.reject(upstreamError());
+  }
   // A code with an answer of its own kept, however old, is known, whether or not that answer lists
   // its base. Any other has to be on the source's list.
   if (raw == null && !mayHaveRates(base)) return Promise.reject(upstreamError());
@@ -419,7 +423,7 @@ export function getLatest(base: string, user = ""): Promise<Latest> {
     setSetting(key, JSON.stringify({ ts: Date.now(), rates, as_of }));
     return { rates, as_of, cached: false };
   })().catch((e) => {
-    if (kept?.rates && !unknownSince.has(base) && Date.now() - kept.ts < LATEST_KEPT_MS) return kept;
+    if (lent) return lent;
     throw e;
   }).finally(() => latestInFlight.delete(base));
   latestInFlight.set(base, p);

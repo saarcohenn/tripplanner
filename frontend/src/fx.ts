@@ -120,9 +120,13 @@ export function convert(book: RateBook, amount: number, currency: string, date: 
  */
 export function convertTo(book: RateBook, target: string, amount: number, currency: string, date: string | null): number | null {
   if (code(currency) === code(target)) return amount;
-  const value = convert(book, amount, currency, date).value;
-  const unit = convert(book, 1, target, date).value;
-  return value != null && unit ? value / unit : null;
+  const at = (day: string | null) => [convert(book, amount, currency, day), convert(book, 1, target, day)];
+  let [value, unit] = at(date);
+  // That day's rate for only one of the two (none are published for VND): today's for both then. One of
+  // each would add what the home currency did in between, and show everyone another share of the budget.
+  const kinds = [value.basis.kind, unit.basis.kind];
+  if (kinds.includes("day") && kinds.includes("approx")) [value, unit] = at(book.today);
+  return value.value != null && unit.value ? value.value / unit.value : null;
 }
 
 /** A running total that remembers what it couldn't convert exactly, for the line under it. */
@@ -225,7 +229,7 @@ export function basisPhrase(c: Converted, currency: string): string {
     case "today":
       return "at today's rate";
     case "approx":
-      return b.why === "undated" ? "at today's rate — add a date to use that day's rate"
+      return b.why === "undated" ? "at today's rate — add a date to use that day's rate, if one is published"
         : b.why === "no-day-rate" ? `at today's rate — no day rates are published for ${b.code}`
         : b.why === "too-old" ? `at today's rate — day rates go back ${DAY_RATE_YEARS} years`
         : b.why === "pending" ? "at today's rate for now — getting that day's rate…"

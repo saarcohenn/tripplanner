@@ -17,13 +17,16 @@ type Answer = { hash: string; status: number; body: string };
 
 const find = db.prepare("SELECT request_hash AS hash, status, answer AS body FROM idempotency_keys WHERE user_id = ? AND key = ?");
 const dropOld = db.prepare("DELETE FROM idempotency_keys WHERE created_at < datetime('now', '-1 day')");
+const forget = db.prepare("DELETE FROM idempotency_keys WHERE user_id = ? AND key = ?");
 const insert = db.prepare("INSERT INTO idempotency_keys (user_id, key, request_hash, status, answer) VALUES (?, ?, ?, ?, ?)");
 
 /** Saves being worked on right now. An AI import takes a minute or more, and a proxy or the phone
     may give up on it sooner: sent again meanwhile, it waits for the one already running. */
 const running = new Map<string, Promise<Answer>>();
 
-export function once(handler: Handler): Handler {
+/** `there`: whether what an earlier save added still is. Deleted since, say by somebody else, the same
+    thing again is a new one. */
+export function once(handler: Handler, there: (added: any) => boolean = () => true): Handler {
   return async (req, res) => {
     const key = req.get("idempotency-key");
     if (!key) return handler(req, res); // an app cached from before there were keys
@@ -36,7 +39,11 @@ export function once(handler: Handler): Handler {
     // Nothing is awaited between looking here and adding to the list below, so two can't both miss
     // each other. The first one failing is this one's answer too: it throws here the same way.
     const now = running.get(id);
-    const earlier = now ? await now : (find.get(user, key) as Answer | undefined);
+    let earlier = now ? await now : (find.get(user, key) as Answer | undefined);
+    if (!now && earlier?.hash === hash && !there(JSON.parse(earlier.body))) {
+      forget.run(user, key);
+      earlier = undefined;
+    }
     if (earlier) {
       if (earlier.hash !== hash) throw Object.assign(new Error("That wasn't saved. Try again."), { status: 422 });
       res.set("Idempotency-Replayed", "true");

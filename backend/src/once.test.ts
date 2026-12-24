@@ -266,6 +266,20 @@ test("an answer that says no isn't kept either", async () => {
   assert.deepEqual([yes.status, yes.replayed], [200, null]);
 });
 
+test("deleted since, by somebody else: the same thing again is a new one, not \"already there\"", async () => {
+  const again = async (url: string, body: unknown, table: string, id: (added: any) => number) => {
+    const key = crypto.randomUUID();
+    const was = id((await post(url, body, key)).body);
+    db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(was);
+    const [a, b] = await Promise.all([post(url, body, key), post(url, body, key)]);
+    assert.ok(id(a.body) > was && db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id(a.body)), url);
+    assert.deepEqual([a.replayed, b.replayed, b.body], [null, "true", a.body], "and still only once");
+  };
+  await again(`/api/trips/${trip}/expenses`, { title: "Coffee", amount: 4 }, "expenses", (e) => e.id);
+  await again("/api/trips", { name: "Rome" }, "trips", (t) => t.id);
+  await again("/api/import/conversation", { text: exported }, "trips", (r) => r.trip_id);
+});
+
 test("answers are kept for a day", async () => {
   const key = crypto.randomUUID();
   await post(`/api/trips/${trip}/todos`, { text: "Old" }, key);
