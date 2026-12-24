@@ -6,6 +6,7 @@ import { LocateFixed, Settings } from "lucide-react";
 import type { Place } from "../types";
 import { CATEGORY_COLORS, ROUTE_COLOR, STOP_COLOR } from "../mapColors";
 import { googleFailed, mapsKey } from "../mapLibrary";
+import { useEscape } from "../popups";
 import type { DayMapProps } from "./DayMap";
 import type { TripMapPartProps } from "./TripMap";
 
@@ -159,6 +160,8 @@ export function GoogleTripMap({
   const [mapTypeId, setMapTypeId] = useState<MapTypeId>("roadmap");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
+  const settingsBtnRef = useRef<HTMLButtonElement>(null);
+  useEscape(settingsOpen, () => setSettingsOpen(false), settingsBtnRef);
 
   useEffect(() => {
     function onDocMouseDown(e: MouseEvent) {
@@ -218,7 +221,7 @@ export function GoogleTripMap({
               onClick={locate} disabled={locating}
             ><LocateFixed size={16} className={locating ? "pulse" : ""} /></button>
             <button
-              className={`map-tool-btn${settingsOpen ? " active" : ""}`}
+              ref={settingsBtnRef} className={`map-tool-btn${settingsOpen ? " active" : ""}`}
               title="Map settings" aria-label="Map settings" aria-expanded={settingsOpen}
               onClick={() => setSettingsOpen((v) => !v)}
             ><Settings size={16} /></button>

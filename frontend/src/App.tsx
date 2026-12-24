@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { api, onUnauthorized, type ReadOpts } from "./api";
 import { clearOfflineCopy, connection, OfflineError, probeServer, readOnly, useConnection } from "./connection";
+import { useDialog, useEscape } from "./popups";
 import { planStore, plans, usePlan } from "./planStore";
 import type { AppConfig, Notification, PlanJob, Trip, TripDetail, User } from "./types";
 import OverviewTab from "./components/OverviewTab";
@@ -172,13 +173,15 @@ export default function App() {
   });
   useEffect(() => { window.history.replaceState(null, "", `#${tab}`); }, [tab]);
   // A deep link (or a stale hash from before a demotion) could point at a tab this user can't see.
+  // Decided once it's known who that is: a reload used to throw the admin out of Settings as well.
   useEffect(() => {
-    if (tab === "Settings" && currentUser?.role !== "admin") setTab("Overview");
+    if (tab === "Settings" && currentUser && currentUser.role !== "admin") setTab("Overview");
   }, [tab, currentUser]);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const [planJob, setPlanJob] = useState<PlanJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const drawerRef = useDialog<HTMLDivElement>(menuOpen, () => setMenuOpen(false));
   // index.html already resolved and stamped this before first paint (avoiding a light-mode
   // flash); read it back rather than recomputing, so the two can never disagree.
   const [theme, setTheme] = useState<"light" | "dark">(
@@ -208,6 +211,8 @@ export default function App() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifOpen, setNotifOpen] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
+  const bellRef = useRef<HTMLButtonElement>(null);
+  useEscape(notifOpen, () => setNotifOpen(false), bellRef);
   const replanTimer = useRef<number | null>(null);
   // Dedupes SSE deliveries (initial-state-on-connect + reconnects) so a dismissed error/refresh
   // doesn't fire again for the same job.
@@ -659,7 +664,7 @@ export default function App() {
           aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
         >{theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
         <div className="notif-wrap" ref={notifRef}>
-          <button className="notif-bell" aria-label="Notifications" onClick={toggleNotifications}>
+          <button className="notif-bell" ref={bellRef} aria-label="Notifications" aria-expanded={notifOpen} onClick={toggleNotifications}>
             {/* .ringing swings the bell while anything is unread (see styles.css) */}
             <Bell size={16} className={unreadCount > 0 ? "ringing" : ""} />
             {unreadCount > 0 && <span className="notif-badge">{unreadCount}</span>}
@@ -732,7 +737,10 @@ export default function App() {
       </aside>
 
       {menuOpen && (
-        <div className="drawer-overlay" onClick={() => setMenuOpen(false)}>
+        <div
+          className="drawer-overlay" ref={drawerRef} tabIndex={-1}
+          role="dialog" aria-modal="true" aria-label="Menu" onClick={() => setMenuOpen(false)}
+        >
           <nav className="drawer" onClick={(e) => e.stopPropagation()}>
             <div className="drawer-head">
               <button className="drawer-back" aria-label="Close menu" onClick={() => setMenuOpen(false)}>
@@ -843,7 +851,7 @@ export default function App() {
           <RoomsTab currentUser={currentUser!} />
         ) : tab === "Profile" ? (
           <ProfileTab currentUser={currentUser!} onUserUpdate={setCurrentUser} logout={logout} />
-        ) : tab === "Settings" ? (
+        ) : tab === "Settings" && currentUser!.role === "admin" ? (
           <SettingsTab currentUser={currentUser!} onSaved={loadAppConfig} />
         ) : !detail ? (
           unkept ? (

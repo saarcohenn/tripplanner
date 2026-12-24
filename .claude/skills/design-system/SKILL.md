@@ -118,6 +118,14 @@ The look is a printed itinerary: paper, ink, and one highlighter marking *now*.
   floor and every override live in the "touch targets (phones)" block, which stays the last
   block in `styles.css` because its overrides win only by coming after the rules they
   override. A new control that sizes itself smaller has to opt out there, on purpose.
+- **Fields are 16px on a phone**, held either way: iOS Safari zooms the page into anything
+  smaller and leaves it zoomed in. One `!important` rule in `styles.css` sees to it, so a
+  field's own `font-size` only counts on a desktop. Check that its text still fits at 320px.
+  Never cap the zoom in `index.html` instead.
+- **Pop-ups:** a dialog or sheet is a `Modal.tsx`, which gives it a name, the focus and Escape.
+  Anything else that opens over the page (a panel, a list of suggestions) calls `useEscape` from
+  `popups.ts`, so that Escape closes only what's on top. Don't listen for Escape on `document`
+  yourself.
 - **The boarding pass on a phone** is as tall as what's printed on it (260px at 390px wide),
   with 12px of each pass behind showing below it. Its geometry lives in `styles.css`;
   `BoardingPass.tsx` only says where each pass is in the order.

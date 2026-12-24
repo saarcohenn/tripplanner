@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { useDialog } from "../popups";
 
 /**
  * A single control for picking a start/end date pair, replacing two native date inputs.
@@ -60,7 +61,11 @@ function nightsBetween(a: Date, b: Date): number {
   return Math.round((b.getTime() - a.getTime()) / 86400000);
 }
 
-/** The cells of one month grid, Monday-first, padded with nulls to whole weeks. */
+/**
+ * The cells of one month grid, Monday-first, padded with nulls to six weeks, which the longest
+ * months need. Always six, so the calendar is as tall in every month: it stays where it was
+ * placed, clear of its field and of the screen's edge, and the arrows stay under the finger.
+ */
 function monthGrid(month: Date): (Date | null)[] {
   const first = startOfMonth(month);
   // getDay() is Sunday-first; shift so Monday === 0.
@@ -68,7 +73,7 @@ function monthGrid(month: Date): (Date | null)[] {
   const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
   const cells: (Date | null)[] = Array(lead).fill(null);
   for (let i = 1; i <= daysInMonth; i++) cells.push(new Date(month.getFullYear(), month.getMonth(), i));
-  while (cells.length % 7 !== 0) cells.push(null);
+  while (cells.length < 42) cells.push(null);
   return cells;
 }
 
@@ -104,7 +109,7 @@ export default function DateRangePicker({
   const [pendingStart, setPendingStart] = useState<Date | null>(null);
   const [hovered, setHovered] = useState<Date | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const popRef = useRef<HTMLDivElement>(null);
+  const popRef = useDialog<HTMLDivElement>(open, () => { setOpen(false); setPendingStart(null); });
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const [wideEnough, setWideEnough] = useState(() => window.innerWidth >= TWO_MONTH_MIN);
   // How many grids actually get drawn: what was asked for, unless there isn't room for it.
@@ -196,15 +201,8 @@ export default function DateRangePicker({
         setPendingStart(null);
       }
     }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") { setOpen(false); setPendingStart(null); }
-    }
     document.addEventListener("mousedown", onDocMouseDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDocMouseDown);
-      document.removeEventListener("keydown", onKey);
-    };
+    return () => document.removeEventListener("mousedown", onDocMouseDown);
   }, []);
 
   // The range being drawn right now: either the committed one, or start→cursor mid-pick.
@@ -272,7 +270,7 @@ export default function DateRangePicker({
         createPortal(
           // Parked off-screen until measured; that happens before paint, so there's no flash.
           <div
-            className="drp-pop" ref={popRef} role="dialog" aria-label="Choose dates"
+            className="drp-pop" ref={popRef} tabIndex={-1} role="dialog" aria-label="Choose dates"
             style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999 }}
           >
           <div className="drp-head">

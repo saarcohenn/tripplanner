@@ -126,7 +126,7 @@ tokens, so both themes and the focus ring come free. Don't add per-usage
 styles; if a usage needs something different, change the shared rules so every
 date field moves together.
 
-Two rules about the calendar specifically:
+Three rules about the calendar specifically:
 
 - **It is rendered into `<body>` and positioned by the component**, so don't
   give `.drp-pop` a `top`/`left`/`right` in CSS — an inline `left` plus a
@@ -142,3 +142,8 @@ Two rules about the calendar specifically:
   rather than cover the field; only as it opens, so it never fights the user's
   own scrolling. It measures itself by layout size (`offsetHeight`), not
   `getBoundingClientRect`, which catches it mid entrance animation.
+- **It is as tall in every month.** Six weeks are always drawn, so most months
+  end in a blank row or two. It's placed once, as it opens: when it grew with
+  its month, going from December to November put it over its field or off the
+  screen. Where even the screen is shorter (a phone held sideways), it takes
+  the full height and scrolls.

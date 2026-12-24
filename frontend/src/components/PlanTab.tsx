@@ -23,6 +23,7 @@ import { DatePicker } from "./DateRangePicker";
 import DayAdvisor from "./DayAdvisor";
 import DayChat from "./DayChat";
 import DayMap, { preloadDayMap, type DayStop } from "./DayMap";
+import Modal from "./Modal";
 import PlaceInsightPanel from "./PlaceInsightPanel";
 import TimeField from "./TimeField";
 import TransportSurvey from "./TransportSurvey";
@@ -647,16 +648,14 @@ export default function PlanTab({
         <TransportSurvey legs={legs} bookings={bookings} onSet={setLegTransport} onClose={() => setSurveyOpen(false)} />
       )}
       {narrow && selectedPlace && (
-        <div className="modal-overlay" onClick={() => setSelected(null)}>
-          <div className="modal insight-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-scroll">
-              <PlaceInsightPanel
-                place={selectedPlace} city={activeLeg?.city || ""} llmReady={llmReady}
-                onClose={() => setSelected(null)}
-              />
-            </div>
+        <Modal className="insight-sheet" label={selectedPlace.name} onClose={() => setSelected(null)}>
+          <div className="modal-scroll">
+            <PlaceInsightPanel
+              place={selectedPlace} city={activeLeg?.city || ""} llmReady={llmReady}
+              onClose={() => setSelected(null)}
+            />
           </div>
-        </div>
+        </Modal>
       )}
 
       <div className="plan-days">

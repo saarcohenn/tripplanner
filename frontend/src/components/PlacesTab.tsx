@@ -4,6 +4,7 @@ import {
   Upload, X,
 } from "lucide-react";
 import { api, gmapsLink } from "../api";
+import { useEscape } from "../popups";
 import { emptied } from "../forms";
 import type { Place, TripDetail } from "../types";
 import ConfirmPlanDialog, { PlanGateChoice } from "./ConfirmPlanDialog";
@@ -179,6 +180,8 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
           .map((p) => p.name)
       )).slice(0, 8)
     : [];
+  const suggesting = showSuggestions && suggestions.length > 0;
+  useEscape(suggesting, () => setShowSuggestions(false));
 
   function toggleCat(cat: string) {
     setCatFilter((prev) => {
@@ -218,6 +221,8 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
   const addNameWrapRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<number | null>(null);
   const skipNextSearchRef = useRef(false);
+  const showingHits = addOpen && showNameHits && (nameSearching || nameHits.length > 0);
+  useEscape(showingHits, () => setShowNameHits(false));
 
   useEffect(() => {
     function onDocMouseDown(e: MouseEvent) {
@@ -235,11 +240,13 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
     if (skipNextSearchRef.current) { skipNextSearchRef.current = false; return; }
     const q = form.name.trim();
     if (!addOpen || q.length < 2) { setNameHits([]); return; }
+    let live = true; // false once the text has moved on, so a late answer can't reopen the list
     debounceRef.current = window.setTimeout(async () => {
       setNameSearching(true);
       try {
         if (gmapsKey) {
           const r = await api.get<any[]>(`/gplaces/search?q=${encodeURIComponent(q)}`);
+          if (!live) return;
           setNameHits(r.map((p) => ({ name: p.name, address: p.address, lat: p.lat, lng: p.lng, google_place_id: p.place_id, photo_ref: p.photo_ref })));
         } else {
           const res = await fetch(
@@ -247,17 +254,20 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
             { headers: { accept: "application/json" } }
           );
           const rows: { display_name: string; lat: string; lon: string }[] = await res.json();
+          if (!live) return;
           setNameHits(rows.map((row) => ({ name: row.display_name.split(",")[0], address: row.display_name, lat: parseFloat(row.lat), lng: parseFloat(row.lon) })));
         }
-        setShowNameHits(true);
+        // And only with the cursor still in the field: with the "already planned" dialog up, the
+        // list opened underneath it.
+        setShowNameHits(!!addNameWrapRef.current?.contains(document.activeElement));
         setNameHitIdx(-1);
       } catch {
-        setNameHits([]);
+        if (live) setNameHits([]);
       } finally {
         setNameSearching(false);
       }
     }, 350);
-    return () => { if (debounceRef.current) window.clearTimeout(debounceRef.current); };
+    return () => { live = false; if (debounceRef.current) window.clearTimeout(debounceRef.current); };
   }, [form.name, addOpen, gmapsKey]);
 
   function pickNameHit(hit: NameHit) {
@@ -399,17 +409,13 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
               onChange={(e) => { setNameFilter(e.target.value); setShowSuggestions(true); setHighlightIdx(-1); }}
               onFocus={() => setShowSuggestions(true)}
               onKeyDown={(e) => {
-                if (!showSuggestions || suggestions.length === 0) {
-                  if (e.key === "Escape") setShowSuggestions(false);
-                  return;
-                }
+                if (!suggesting) return;
                 if (e.key === "ArrowDown") { e.preventDefault(); setHighlightIdx((i) => Math.min(i + 1, suggestions.length - 1)); }
                 else if (e.key === "ArrowUp") { e.preventDefault(); setHighlightIdx((i) => Math.max(i - 1, 0)); }
                 else if (e.key === "Enter" && highlightIdx >= 0) { setNameFilter(suggestions[highlightIdx]); setShowSuggestions(false); }
-                else if (e.key === "Escape") setShowSuggestions(false);
               }}
             />
-            {showSuggestions && suggestions.length > 0 && (
+            {suggesting && (
               <ul className="autocomplete">
                 {suggestions.map((s, i) => (
                   <li key={s} className={i === highlightIdx ? "active" : ""} dir="auto"
@@ -495,7 +501,7 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
           {importError && <p className="hint" style={{ color: "var(--danger)" }}>{importError}</p>}
           {importItems && (
             <>
-              <div className="row spread" style={{ marginTop: 8 }}>
+              <div className="row spread" style={{ marginTop: 8, flexWrap: "wrap" }}>
                 <p className="hint">
                   Found {importItems.length} place{importItems.length === 1 ? "" : "s"}
                   {importSource ? <> in <strong dir="auto">{importSource}</strong></> : null}
@@ -551,10 +557,9 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
                 if (e.key === "ArrowDown") { e.preventDefault(); setNameHitIdx((i) => Math.min(i + 1, nameHits.length - 1)); }
                 else if (e.key === "ArrowUp") { e.preventDefault(); setNameHitIdx((i) => Math.max(i - 1, 0)); }
                 else if (e.key === "Enter" && nameHitIdx >= 0) { e.preventDefault(); pickNameHit(nameHits[nameHitIdx]); }
-                else if (e.key === "Escape") setShowNameHits(false);
               }}
             />
-            {showNameHits && (nameSearching || nameHits.length > 0) && (
+            {showingHits && (
               <ul className="autocomplete">
                 {nameSearching && <li className="hint">Searching…</li>}
                 {!nameSearching && nameHits.map((hit, i) => (

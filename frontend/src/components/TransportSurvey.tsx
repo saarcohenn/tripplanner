@@ -1,6 +1,7 @@
 import { Car, CarTaxiFront, Check, Footprints, Shuffle, TrainFront, X } from "lucide-react";
 import { TRANSPORT, TRANSPORT_FALLBACK } from "../plan";
 import type { Booking, Leg, TransportMode } from "../types";
+import Modal from "./Modal";
 
 const MODE_ICON: Record<string, typeof Car> = {
   transit: TrainFront, car: Car, walk: Footprints, taxi: CarTaxiFront, mixed: Shuffle,
@@ -33,58 +34,56 @@ export default function TransportSurvey({ legs, bookings, onSet, onClose }: {
   onClose: () => void;
 }) {
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal survey-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="row spread">
-          <h3>How are you getting around?</h3>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}><X size={16} /></button>
-        </div>
-        <p>
-          One answer per city. It sets how long the plan allows between two stops, and it's handed to
-          the generator as a constraint. Unanswered cities are planned as
-          “{TRANSPORT_FALLBACK.label.toLowerCase()}”.
-        </p>
-
-        <div className="modal-scroll survey-legs">
-          {legs.map((l) => {
-            const suggested = suggestedFor(l, bookings);
-            return (
-              <div className="survey-leg" key={l.id}>
-                <div className="survey-leg-head">
-                  <strong dir="auto">{l.city || "Unnamed city"}</strong>
-                  {l.country && <span className="hint"> · {l.country}</span>}
-                  {suggested && l.transport !== suggested && (
-                    <span className="survey-hint">You have a car booked here</span>
-                  )}
-                </div>
-                <div className="survey-modes">
-                  {TRANSPORT.map((t) => {
-                    const Icon = MODE_ICON[t.id];
-                    const active = l.transport === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        className={`chip-toggle${active ? " active" : ""}`}
-                        aria-pressed={active}
-                        title={t.hint}
-                        onClick={() => void onSet(l, active ? "" : t.id)}
-                      >
-                        <Icon size={13} /> {t.label}
-                        {active && <Check size={12} />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-          {legs.length === 0 && <p className="hint">Add cities on the Overview tab first.</p>}
-        </div>
-
-        <div className="modal-actions">
-          <button className="primary" onClick={onClose}>Done</button>
-        </div>
+    <Modal className="survey-modal" label="How are you getting around?" onClose={onClose}>
+      <div className="row spread">
+        <h3>How are you getting around?</h3>
+        <button className="icon-btn" aria-label="Close" onClick={onClose}><X size={16} /></button>
       </div>
-    </div>
+      <p>
+        One answer per city. It sets how long the plan allows between two stops, and it's handed to
+        the generator as a constraint. Unanswered cities are planned as
+        “{TRANSPORT_FALLBACK.label.toLowerCase()}”.
+      </p>
+
+      <div className="modal-scroll survey-legs">
+        {legs.map((l) => {
+          const suggested = suggestedFor(l, bookings);
+          return (
+            <div className="survey-leg" key={l.id}>
+              <div className="survey-leg-head">
+                <strong dir="auto">{l.city || "Unnamed city"}</strong>
+                {l.country && <span className="hint"> · {l.country}</span>}
+                {suggested && l.transport !== suggested && (
+                  <span className="survey-hint">You have a car booked here</span>
+                )}
+              </div>
+              <div className="survey-modes">
+                {TRANSPORT.map((t) => {
+                  const Icon = MODE_ICON[t.id];
+                  const active = l.transport === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      className={`chip-toggle${active ? " active" : ""}`}
+                      aria-pressed={active}
+                      title={t.hint}
+                      onClick={() => void onSet(l, active ? "" : t.id)}
+                    >
+                      <Icon size={13} /> {t.label}
+                      {active && <Check size={12} />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+        {legs.length === 0 && <p className="hint">Add cities on the Overview tab first.</p>}
+      </div>
+
+      <div className="modal-actions">
+        <button className="primary" onClick={onClose}>Done</button>
+      </div>
+    </Modal>
   );
 }

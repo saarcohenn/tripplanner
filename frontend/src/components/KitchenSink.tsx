@@ -5,9 +5,10 @@ import {
 } from "lucide-react";
 import BoardingPass from "./BoardingPass";
 import ChangedElsewhere from "./ChangedElsewhere";
-import DateRangePicker from "./DateRangePicker";
+import DateRangePicker, { DatePicker } from "./DateRangePicker";
 import DonutChart from "./DonutChart";
 import { PageNotice } from "./ErrorBoundary";
+import Modal from "./Modal";
 import { OfflineNotice, AddedBeforeNotice } from "./OfflineBanner";
 import PageLoading from "./PageLoading";
 import RankedBars from "./RankedBars";
@@ -101,6 +102,8 @@ export default function KitchenSink() {
   const [theme, setTheme] = useTheme();
   const [detail] = useState(sampleDetail);
   const [now] = useState(() => new Date());
+  const [dialog, setDialog] = useState(false);
+  const [date, setDate] = useState<string | null>(null);
   const minutesAgo = (m: number) => now.getTime() - m * 60_000;
   const money = (v: number) => `¥${Math.round(v).toLocaleString()}`;
 
@@ -264,6 +267,17 @@ export default function KitchenSink() {
         <label>Select<select defaultValue="food"><option value="food">food</option><option value="transport">transport</option></select></label>
         <label>Amount<input type="number" defaultValue={1800} /></label>
       </div>
+
+      <h2>Dialog</h2>
+      <p className="hint">Escape closes what's on top: the calendar first, then the dialog.</p>
+      <div className="ks-row"><button onClick={() => setDialog(true)}>Open a dialog</button></div>
+      {dialog && (
+        <Modal label="A sample dialog" onClose={() => setDialog(false)}>
+          <h3>A sample dialog</h3>
+          <label className="block">Date<DatePicker value={date} onChange={setDate} /></label>
+          <div className="modal-actions"><button className="primary" onClick={() => setDialog(false)}>Done</button></div>
+        </Modal>
+      )}
 
       <h2>A day of the plan</h2>
       <div className="day-card ks-day">

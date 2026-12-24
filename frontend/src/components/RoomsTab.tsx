@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { api } from "../api";
+import { useEscape } from "../popups";
 import type { Room, RoomMember, Trip, User } from "../types";
 
 function RoomCard({ room, currentUser, trips, reloadTrips }: {
@@ -20,6 +21,8 @@ function RoomCard({ room, currentUser, trips, reloadTrips }: {
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const isOwner = members?.find((m) => m.id === currentUser.id)?.role === "owner";
+  const suggesting = showHits && hits.length > 0;
+  useEscape(suggesting, () => setShowHits(false));
   const roomTrips = trips.filter((t) => t.room_id === room.id);
   const otherTrips = trips.filter((t) => t.room_id !== room.id);
 
@@ -40,16 +43,18 @@ function RoomCard({ room, currentUser, trips, reloadTrips }: {
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
     const q = identifier.trim();
     if (q.length < 2) { setHits([]); return; }
+    let live = true; // false once the text has moved on, so a late answer can't reopen the list
     debounceRef.current = window.setTimeout(async () => {
       try {
         const r = await api.get<{ id: number; email: string; display_name: string }[]>(`/users/search?q=${encodeURIComponent(q)}`);
+        if (!live) return;
         setHits(r.filter((u) => !members?.some((m) => m.id === u.id)));
         setShowHits(true);
       } catch {
-        setHits([]);
+        if (live) setHits([]);
       }
     }, 350);
-    return () => { if (debounceRef.current) window.clearTimeout(debounceRef.current); };
+    return () => { live = false; if (debounceRef.current) window.clearTimeout(debounceRef.current); };
   }, [identifier, members]);
 
   async function invite(pickedUserId?: number) {
@@ -144,7 +149,7 @@ function RoomCard({ room, currentUser, trips, reloadTrips }: {
                     </select>
                     <button className="primary" disabled={busy || !identifier.trim()} onClick={() => invite()}>Invite</button>
                   </div>
-                  {showHits && hits.length > 0 && (
+                  {suggesting && (
                     <ul className="autocomplete">
                       {hits.map((h) => (
                         <li key={h.id} onClick={() => invite(h.id)}>
@@ -214,7 +219,7 @@ export default function RoomsTab({ currentUser }: { currentUser: User }) {
       <div className="row">
         <input placeholder="New room name…" value={newName} onChange={(e) => setNewName(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && create()} />
-        <button className="primary" disabled={creating || !newName.trim()} onClick={create}>+ Create room</button>
+        <button className="primary nowrap" disabled={creating || !newName.trim()} onClick={create}>+ Create room</button>
       </div>
       <div className="leg-list">
         {(rooms || []).map((r) => (
