@@ -4,6 +4,7 @@ import {
   TriangleAlert, UtensilsCrossed,
 } from "lucide-react";
 import BoardingPass from "./BoardingPass";
+import ChangedElsewhere from "./ChangedElsewhere";
 import DateRangePicker from "./DateRangePicker";
 import DonutChart from "./DonutChart";
 import { PageNotice } from "./ErrorBoundary";
@@ -159,6 +160,10 @@ export default function KitchenSink() {
           <span className="day-chip-top"><span className="day-chip-dow">Wed</span><span className="day-chip-count">5 stops</span></span>
           <span className="day-chip-date">Dec 9</span><span className="day-chip-city">Kyoto</span>
         </button>
+        <button className="day-chip">
+          <span className="day-chip-top"><span className="day-chip-dow">Thu</span><span className="day-chip-count unsaved"><TriangleAlert size={10} /> Not saved</span></span>
+          <span className="day-chip-date">Dec 10</span><span className="day-chip-city">Kyoto</span>
+        </button>
         <span className="chip">chip</span>
       </div>
       <div className="ks-row">
@@ -175,6 +180,24 @@ export default function KitchenSink() {
         <div className="banner busy">Generating your plan…</div>
         <div className="alert type-early_wake icon-line"><AlarmClock size={13} /> Early start: wake 05:30.</div>
         <div className="alert type-overload icon-line"><TriangleAlert size={13} /> Too much for one day: 11 hours of activities.</div>
+      </div>
+
+      <h2>A day two people changed</h2>
+      <p className="hint">
+        Shown over the day strip when both changed the same part of a day: its stops, its summary or
+        its wake time. The date is a link when another day is open, and the day's chip says "Not
+        saved". Last, the notice on every other page while a change to the plan isn't saved.
+      </p>
+      <div className="ks-stack">
+        <ChangedElsewhere date="2026-12-09" onChoose={() => {}} other={{ items: [
+          { time: "06:30", kind: "visit", title: "Fushimi Inari", place_id: null, duration_min: 120 },
+          { time: "12:00", kind: "meal", title: "Lunch in Gion", place_id: null, duration_min: 60 },
+        ] }} />
+        <ChangedElsewhere date="2026-12-10" onOpen={() => {}} onChoose={() => {}} other={{ summary: "Gion at dusk, then dinner by the river", items: [] }} />
+        <div className="banner warn icon-line">
+          <TriangleAlert size={14} /> <span className="grow">Your last change to the plan isn't saved yet.</span>
+          <button className="inline nowrap">Open Plan</button>
+        </div>
       </div>
 
       <h2>Loading and unavailable pages</h2>

@@ -3,6 +3,7 @@ import {
   Check, Eraser, Hourglass, MapPin, Search, Send, Sparkles, TriangleAlert, Undo2,
 } from "lucide-react";
 import { api } from "../api";
+import { planStore } from "../planStore";
 import type { ChatMessage, ChatProposal, ChatTurn, PlanDay } from "../types";
 
 /**
@@ -17,11 +18,16 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
   tripId: number;
   day: PlanDay;
   llmReady: boolean;
-  onApply: (proposal: ChatProposal) => Promise<void>;
+  onApply: (proposal: ChatProposal, dayId: string) => Promise<void>;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
+  // The day being worked on. An answer takes a while, and another day may be open by then: it
+  // belongs to the day it was asked about, never to whichever is on screen.
+  const [working, setWorking] = useState<string | null>(null);
+  const busy = working === day.id;
+  const openDay = useRef(day.id);
+  openDay.current = day.id;
   const [error, setError] = useState<string | null>(null);
   const [proposal, setProposal] = useState<ChatProposal | null>(null);
   const [searched, setSearched] = useState<string[]>([]);
@@ -49,20 +55,24 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
   async function send() {
     const msg = text.trim();
     if (!msg || busy) return;
-    setBusy(true);
+    const asked = day.id;
+    setWorking(asked);
     setError(null);
     setProposal(null);
     setText("");
     try {
-      const r = await api.add<ChatTurn>(`/trips/${tripId}/plan/chat`, { day_id: day.id, message: msg }, { quiet: true });
+      await planStore(tripId).save(); // it reads what's saved
+      const r = await api.add<ChatTurn>(`/trips/${tripId}/plan/chat`, { day_id: asked, message: msg }, { quiet: true });
+      if (openDay.current !== asked) return;
       setMessages(r.messages);
       setProposal(r.proposal);
       setSearched(r.searched || []);
     } catch (e: any) {
+      if (openDay.current !== asked) return;
       setError(e.message);
       setText(msg);
     } finally {
-      setBusy(false);
+      setWorking((cur) => (cur === asked ? null : cur));
     }
   }
 
@@ -71,7 +81,7 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
     setApplying(true);
     setError(null);
     try {
-      await onApply(proposal);
+      await onApply(proposal, day.id);
       setProposal(null);
     } catch (e: any) {
       setError(e.message);

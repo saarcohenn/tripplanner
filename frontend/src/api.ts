@@ -27,8 +27,14 @@ export type ReadOpts = {
  * `replayed`: the server had already done this under the same key (see add).
  */
 export type Read<T> = { data: T; savedAt: number | null; replayed?: boolean };
-/** What `add` sends along: the key it goes by, and a way to give up on one attempt. */
-type SendOpts = ReadOpts & { key?: string; signal?: AbortSignal };
+export type SendOpts = ReadOpts & {
+  /** What `add` goes by. */
+  key?: string;
+  /** Aborted, it counts as no answer. */
+  signal?: AbortSignal;
+  /** Let it finish when the app is closed under it (a plan's save). Ignored when it's too big for that. */
+  keepalive?: boolean;
+};
 
 /** A change that went out and got no answer. */
 const UNSURE = "No answer from TripPlanner, so this change may not have been saved. Check it once TripPlanner answers again.";
@@ -57,6 +63,7 @@ async function http<T>(method: string, url: string, body?: unknown, opts: SendOp
     if (status && status >= 300 && status < 500) return new OfflineError("TripPlanner can't be reached, so nothing was changed.", false);
     return new OfflineError(UNSURE, true);
   };
+  const text = body ? JSON.stringify(body) : undefined;
   let res: Response;
   try {
     res = await fetch(url, {
@@ -66,7 +73,9 @@ async function http<T>(method: string, url: string, body?: unknown, opts: SendOp
         ...(opts.boot ? { "x-tp-boot": "1" } : {}),
         ...(opts.key ? { "Idempotency-Key": opts.key } : {}),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: text,
+      // A browser refuses to send more than 64 kB this way, counted in bytes: Hebrew takes two each.
+      keepalive: !!opts.keepalive && !!text && new Blob([text]).size < 60_000,
       signal: opts.signal,
       // TripPlanner never redirects these, so a redirect is a sign-in page in the way. Followed to
       // another address, it would fail exactly like no signal.
@@ -103,14 +112,14 @@ async function http<T>(method: string, url: string, body?: unknown, opts: SendOp
     await clearOfflineCopy();
     unauthorized.forEach((fn) => fn());
   }
-  const data = await res.json().catch((e) => {
-    if (e instanceof SyntaxError) return {};
+  const data = await res.json().catch(() => {
     // The connection died half-way through the answer, which is no answer: taken for an empty one,
     // it crashed the page that had asked for the trip.
     throw unreachable(null);
   });
-  // With its status, so a caller can tell a trip that is gone (403/404) from any other error.
-  if (!res.ok) throw Object.assign(new Error((data as any).error || `${method} ${url} failed (${res.status})`), { status: res.status });
+  // With its status, so a caller can tell a trip that is gone (403/404) from any other error, and
+  // what else it said (a plan's save made on an older version gets the newer one back).
+  if (!res.ok) throw Object.assign(new Error((data as any).error || `${method} ${url} failed (${res.status})`), { status: res.status, body: data });
   return { data: data as T, savedAt, replayed: res.headers.has("idempotency-replayed") };
 }
 
@@ -184,7 +193,7 @@ export const api = {
   /** A post that adds something: once, however often it is tapped or sent again (see add). */
   add: <T>(url: string, body: unknown, opts?: AddOpts) => add<T>(url, body, opts).then((r) => r.data),
   post: <T>(url: string, body?: unknown) => http<T>("POST", `/api${url}`, body).then((r) => r.data),
-  put: <T>(url: string, body?: unknown) => http<T>("PUT", `/api${url}`, body).then((r) => r.data),
+  put: <T>(url: string, body?: unknown, opts?: SendOpts) => http<T>("PUT", `/api${url}`, body, opts).then((r) => r.data),
   del: <T>(url: string) => http<T>("DELETE", `/api${url}`).then((r) => {
     // What was deleted may be what got no answer when it was added: added again, it is a new one.
     for (const [what, a] of adding) if (!a.answer) adding.delete(what);

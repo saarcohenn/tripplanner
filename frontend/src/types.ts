@@ -198,6 +198,10 @@ export type PlanRow = {
   /** Whether the current document came out of the generator or was built/edited by hand. */
   mode: "llm" | "manual";
   edited_at: string | null;
+  /** One higher on every save. Missing on a copy kept for the road by an older release. */
+  revision?: number;
+  /** The revision the advisor's notes are about. null: written before this was kept track of. */
+  advised_revision?: number | null;
 };
 
 /** The advisor's read on a single day. Capped at three points server-side, not just in the prompt. */

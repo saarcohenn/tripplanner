@@ -1,0 +1,218 @@
+// Run: cd backend && npm test
+// The plan's rules, over HTTP: the real routers on a port of their own. The database goes to a fresh
+// temp dir whatever DATA_DIR says, and nothing leaves the machine: the AI is answered below.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import { isPlan, withDayIds } from "./planDoc.js";
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "tripplanner-plan-test-"));
+process.env.DATA_DIR = dataDir;
+
+/** What the AI answers next. */
+let ai = "{}";
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (url: any, init: any) => {
+  if (String(url).startsWith("http://127.0.0.1")) return realFetch(url, init);
+  if (!String(url).startsWith("https://api.anthropic.com/")) throw new Error(`no network in tests: ${url}`);
+  return new Response(JSON.stringify({ content: [{ type: "text", text: ai }], usage: {} }));
+}) as typeof fetch;
+
+let base = "";
+let cookie = "";
+let db: typeof import("./db.js").db;
+let server: http.Server;
+
+async function call(method: string, url: string, body?: unknown): Promise<{ status: number; body: any }> {
+  const res = await fetch(`${base}/api${url}`, {
+    method, headers: { cookie, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+/** Everything a trip's event stream says, as [event, data], until stop() is called. */
+async function listen(tripId: number) {
+  const heard: [string, any][] = [];
+  const ctl = new AbortController();
+  const res = await fetch(`${base}/api/trips/${tripId}/events`, { headers: { cookie }, signal: ctl.signal });
+  void (async () => {
+    let buf = "";
+    try {
+      for await (const chunk of res.body as any) {
+        buf += new TextDecoder().decode(chunk);
+        for (let end; (end = buf.indexOf("\n\n")) >= 0; buf = buf.slice(end + 2)) {
+          const m = /^event: (\w+)\ndata: (.*)/.exec(buf.slice(0, end));
+          if (m) heard.push([m[1], JSON.parse(m[2])]);
+        }
+      }
+    } catch { /* stopped */ }
+  })();
+  return { heard, stop: () => ctl.abort() };
+}
+
+async function until<T>(what: () => T | undefined | false): Promise<T> {
+  for (let i = 0; i < 200; i++) {
+    const v = what();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error("waited 5 s for nothing");
+}
+
+const plan = (...summaries: string[]) => ({
+  days: summaries.map((summary, i) => ({
+    id: `d${i + 1}`, date: `2026-12-0${i + 1}`, city: "Tokyo", wake_time: "08:00", summary, items: [],
+  })),
+});
+const stored = (tripId: number): any => db.prepare("SELECT * FROM plans WHERE trip_id = ? ORDER BY id DESC LIMIT 1").get(tripId);
+const newTrip = async (): Promise<number> =>
+  (await call("POST", "/trips", { name: "t", start_date: "2026-12-01", end_date: "2026-12-02" })).body.id;
+
+before(async () => {
+  ({ db } = await import("./db.js"));
+  const { api } = await import("./routes.js");
+  const { authRouter } = await import("./authRoutes.js");
+  const app = express();
+  app.use(express.json());
+  app.use("/api/auth", authRouter);
+  app.use("/api", api);
+  server = app.listen(0);
+  await new Promise((r) => server.once("listening", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const res = await fetch(`${base}/api/auth/setup`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "a@example.com", password: "12345678" }),
+  });
+  cookie = res.headers.get("set-cookie")!.split(";")[0];
+  db.prepare("UPDATE users SET llm_provider = 'anthropic', llm_api_key = 'test'").run();
+});
+after(() => {
+  server.closeAllConnections();
+  server.close();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test("a save made on an older version writes nothing and gets the newer one back", async () => {
+  const id = await newTrip();
+  const first = await call("PUT", `/trips/${id}/plan`, { plan: plan("one", "two"), base: null });
+  assert.deepEqual([first.status, first.body.revision], [200, 1]);
+  const start = { id: first.body.id, revision: 1 };
+  const mine = await call("PUT", `/trips/${id}/plan`, { plan: plan("mine", "two"), base: start });
+  assert.deepEqual([mine.status, mine.body.id, mine.body.revision], [200, start.id, 2]);
+  const theirs = await call("PUT", `/trips/${id}/plan`, { plan: plan("one", "theirs"), base: start });
+  assert.deepEqual([theirs.status, theirs.body.plan.revision, JSON.parse(theirs.body.plan.plan_json).days[0].summary], [409, 2, "mine"]);
+  assert.equal(JSON.parse(stored(id).plan_json).days[1].summary, "two");
+  assert.equal((await call("PUT", `/trips/${id}/plan`, { plan: plan("x"), base: null })).status, 409, "somebody else made the first plan");
+});
+
+test("an app from before this, which sends no base, saves as it always did", async () => {
+  const id = await newTrip();
+  await call("PUT", `/trips/${id}/plan`, { plan: plan("one"), mode: "manual" });
+  const r = await call("PUT", `/trips/${id}/plan`, { plan: plan("two"), mode: "manual" });
+  assert.deepEqual([r.status, r.body.revision, JSON.parse(r.body.plan_json).days[0].summary], [200, 2, "two"]);
+});
+
+test("everyone with the trip open hears of a save, with its version and nothing else", async () => {
+  const id = await newTrip();
+  const open = await listen(id);
+  await until(() => open.heard.length === 2);
+  assert.deepEqual(open.heard, [["job", null], ["plan", null]]);
+  const r = await call("PUT", `/trips/${id}/plan`, { plan: plan("one"), base: null });
+  await until(() => open.heard.length === 3);
+  assert.deepEqual(open.heard[2], ["plan", { id: r.body.id, revision: 1 }]);
+  await call("PUT", `/trips/${id}/plan`, { plan: plan("late"), base: null }); // refused
+  ai = JSON.stringify(plan("generated"));
+  await call("POST", `/trips/${id}/generate-plan`);
+  await until(() => open.heard.length === 5);
+  assert.deepEqual(open.heard.slice(3).map(([e, job]) => [e, job.status]), [["job", "running"], ["job", "done"]]);
+  open.stop();
+});
+
+test("every day has an id wherever a plan comes from, so its review and chat find it", async () => {
+  const id = await newTrip();
+  const own = /^d[0-9a-f]{16}$/;
+  const saved = await call("PUT", `/trips/${id}/plan`, { plan: { days: [{ date: "2026-12-01", items: [] }] }, base: null });
+  assert.match(JSON.parse(saved.body.plan_json).days[0].id, own);
+
+  // "Day 2": what a day is called on a trip without dates.
+  ai = JSON.stringify({ days: [{ id: "day-1", date: "2026-12-01", items: [null, { title: "ok" }] }, { id: "day-1", date: "Day 2" }] });
+  await call("POST", `/trips/${id}/generate-plan`);
+  await until(() => stored(id).id !== saved.body.id);
+  const { days } = JSON.parse(stored(id).plan_json);
+  assert.ok(days.every((d: any) => own.test(d.id)) && days[0].id !== days[1].id, "a model's own ids repeat from plan to plan");
+  assert.deepEqual(days.map((d: any) => [d.date, (d.items ?? []).length]), [["2026-12-01", 1], ["Day 2", 0]]);
+
+  ai = '{"verdict":"Calm.","load":"light","points":[]}';
+  const review = await call("POST", `/trips/${id}/plan/day-advice`, { day_id: days[0].id });
+  assert.deepEqual([review.status, review.body.advice?.verdict], [200, "Calm."]);
+
+  const text = "```json\n" + JSON.stringify({ format: "tripplanner-import/v1", name: "In", plan: { days: [{ date: "2026-12-07", items: [] }] } }) + "\n```";
+  const imported = await call("POST", "/import/conversation", { text });
+  assert.match(JSON.parse(stored(imported.body.trip_id).plan_json).days[0].id, own);
+});
+
+test("an AI answer that isn't a plan leaves the plan alone and says so", async () => {
+  const id = await newTrip();
+  await call("PUT", `/trips/${id}/plan`, { plan: plan("mine"), base: null });
+  const was = stored(id);
+  for (const answer of ['{"note":"I can\'t help with that."}', '{"days":[]}', '{"days":["Rest",null]}']) {
+    ai = answer;
+    const { body: job } = await call("POST", `/trips/${id}/generate-plan`);
+    const done: any = await until(() => db.prepare("SELECT * FROM plan_jobs WHERE id = ? AND status != 'running'").get(job.id) as any);
+    assert.deepEqual([done.status, done.error], ["error", "The AI's answer had no days in it, so nothing was changed. Try again."]);
+    assert.deepEqual(stored(id), was);
+  }
+  assert.equal((await call("PUT", `/trips/${id}/plan`, { plan: { days: [null] } })).status, 400);
+});
+
+test("the advice knows which version of the plan it is about, and new advice is about this one", async () => {
+  const id = await newTrip();
+  ai = JSON.stringify(plan("one")); // answers for the plan and for the advisor
+  await call("POST", `/trips/${id}/generate-plan`);
+  const made = await until(() => stored(id));
+  assert.deepEqual([made.revision, made.advised_revision], [1, 1]);
+  await call("PUT", `/trips/${id}/plan`, { plan: plan("edited"), base: { id: made.id, revision: 1 } });
+  assert.deepEqual([stored(id).revision, stored(id).advised_revision], [2, 1]);
+  await call("POST", `/trips/${id}/advise`);
+  await until(() => stored(id).advised_revision === 2);
+  assert.equal(stored(id).revision, 2, "advice isn't an edit: nobody's save should be refused over it");
+});
+
+test("a day's review belongs to its trip, whatever another trip calls its days", async () => {
+  const [a, b] = [await newTrip(), await newTrip()];
+  for (const id of [a, b]) await call("PUT", `/trips/${id}/plan`, { plan: plan("same id"), base: null });
+  ai = '{"verdict":"of A","load":"light","points":[]}';
+  await call("POST", `/trips/${a}/plan/day-advice`, { day_id: "d1" });
+  assert.equal((await call("GET", `/trips/${b}/plan/day-advice?day_id=d1`)).body.advice, null);
+  ai = '{"verdict":"of B","load":"light","points":[]}';
+  assert.equal((await call("POST", `/trips/${b}/plan/day-advice`, { day_id: "d1" })).body.advice.verdict, "of B");
+  assert.equal((await call("GET", `/trips/${a}/plan/day-advice?day_id=d1`)).body.advice.verdict, "of A");
+});
+
+test("a plan stored before its days had ids: they are called the same on every read, and nothing is written", async () => {
+  const id = await newTrip();
+  const json = JSON.stringify({ days: [null, { date: "2026-12-01", items: [] }, { id: "x", date: "2026-12-02" }, { id: "x", date: "2026-12-03" }] });
+  db.prepare("INSERT INTO plans (trip_id, plan_version, plan_json) VALUES (?, 1, ?)").run(id, json);
+  const read = async () => JSON.parse((await call("GET", `/trips/${id}`)).body.plan.plan_json).days.map((d: any) => d.id);
+  const ids = await read();
+  assert.ok(ids.every(Boolean) && new Set(ids).size === 3);
+  assert.deepEqual(await read(), ids);
+  assert.equal(stored(id).plan_json, json);
+  ai = '{"verdict":"Calm.","load":"light","points":[]}';
+  assert.equal((await call("POST", `/trips/${id}/plan/day-advice`, { day_id: ids[0] })).status, 200);
+});
+
+test("day ids: only missing, odd or repeated ones are filled in", () => {
+  const doc = plan("a", "b");
+  assert.equal(withDayIds(doc), doc, "nothing missing: the same object");
+  const fixed = withDayIds({ days: [{ id: "d1" }, { id: "d1" }, { id: 7 }, {}] as any[], notes: "n" });
+  assert.equal(fixed.days[0].id, "d1");
+  assert.equal(new Set(fixed.days.map((d) => d.id)).size, 4);
+  assert.equal(fixed.notes, "n");
+  assert.ok(withDayIds(doc, true).days.every((d, i) => d.id !== doc.days[i].id));
+  assert.deepEqual([{}, null, { days: "x" }, { days: [null] }, { days: [[]] }, { days: [] }].map(isPlan), [false, false, false, false, false, true]);
+});

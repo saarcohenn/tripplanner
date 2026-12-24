@@ -9,15 +9,16 @@ import {
 import { api } from "../api";
 import { parseSqliteUtc, relativeTime, useMinuteClock } from "../clock";
 import { connection, readOnly, useConnection } from "../connection";
+import { planStore, usePlan } from "../planStore";
 import {
-  blankDay, ensureDayIds, fmtDayLabel, fmtDayShort, fromMin, hopBetween, hopShortfall, isoDate,
+  blankDay, fmtDayLabel, fmtDayShort, fromMin, hopBetween, hopShortfall, isoDate,
   itemForPlace, legForDate, moveDayToDate, nowOrNext, retimeDay, scaffoldPlan, toMin, TRANSPORT_FALLBACK,
   transportLabel, tripDates, unscheduledPlaceIds, weekday,
 } from "../plan";
 import type {
-  AdvisorDoc, ChatProposal, Leg, Place, PlanDay, PlanDoc, PlanItem, PlanJob, PlanRow,
-  TransportMode, TripDetail,
+  AdvisorDoc, ChatProposal, Leg, Place, PlanDay, PlanItem, PlanJob, TransportMode, TripDetail,
 } from "../types";
+import ChangedElsewhere from "./ChangedElsewhere";
 import { DatePicker } from "./DateRangePicker";
 import DayAdvisor from "./DayAdvisor";
 import DayChat from "./DayChat";
@@ -136,13 +137,8 @@ export default function PlanTab({
   const narrow = useNarrow();
   // The copy kept for the road is read-only (offline, or back online until the live trip has
   // replaced it): what would change the plan stays where it is and answers a tap with the reason,
-  // in the offline notice. It unlocks one render late, once the live plan has been adopted into
-  // `doc` below, so an edit can never start from the copy and be saved over newer changes.
-  const conn = useConnection();
-  const writable = !readOnly(conn);
-  const [unlocked, setUnlocked] = useState(writable);
-  useEffect(() => { setUnlocked(writable); }, [writable]);
-  const ro = !writable || !unlocked;
+  // in the offline notice.
+  const ro = readOnly(useConnection());
   const guard = (fn: () => void) => () => (ro ? connection.blocked() : fn());
   const unavailable = (c: boolean) => (c ? " unavailable" : "");
 
@@ -153,65 +149,31 @@ export default function PlanTab({
     (advisor?.pacing_alerts?.length || 0) + (advisor?.drop_suggestions?.length || 0);
   /** The trip review's undated parts — the only bits that still belong in a whole-trip section. */
   const tripWideCount = advisor?.drop_suggestions?.length || 0;
-  /** The advice was written against the plan as it stood at generated_at; edits came after. */
-  const adviceStale = !!plan?.edited_at && !!plan?.generated_at && plan.edited_at > plan.generated_at;
+  /** The advice was written against an earlier version of the plan; edits came after. */
+  const adviceStale = plan?.advised_revision != null ? plan.advised_revision !== plan.revision
+    : !!plan?.edited_at && !!plan?.generated_at && plan.edited_at > plan.generated_at;
 
   // ---------- the editable document ----------
-  // The server's copy is the source of truth; this adopts it whenever the string actually changes,
-  // which after our own save is the string we just sent — so local edits are never stomped.
-  const [doc, setDoc] = useState<PlanDoc | null>(null);
-  const serverJsonRef = useRef<string | null | undefined>(undefined);
-  useEffect(() => {
-    const json = plan?.plan_json ?? null;
-    if (json === serverJsonRef.current) return;
-    serverJsonRef.current = json;
-    const parsed = json ? safeParse<PlanDoc>(json) : null;
-    // Plans written before days had ids get them here; they're persisted on the next save.
-    setDoc(parsed ? ensureDayIds(parsed) : null);
-  }, [plan?.plan_json]);
-
-  const docRef = useRef<PlanDoc | null>(null);
-  useEffect(() => { docRef.current = doc; }, [doc]);
-
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const saveTimer = useRef<number | null>(null);
-
-  const flush = useCallback(async (next: PlanDoc) => {
-    setSaveState("saving");
-    setSaveError(null);
-    try {
-      const row = await api.put<PlanRow>(`/trips/${trip.id}/plan`, { plan: next, mode: "manual" });
-      serverJsonRef.current = row.plan_json;
-      setSaveState("saved");
-      await refresh();
-    } catch (e: any) {
-      setSaveState("error");
-      setSaveError(e.message);
-    }
-  }, [trip.id, refresh]);
-
-  /** Every edit goes through here: optimistic locally, written back after a short quiet period. */
-  const commit = useCallback((next: PlanDoc) => {
-    setDoc(next);
-    docRef.current = next;
-    if (saveTimer.current) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => { void flush(next); }, 500);
-  }, [flush]);
-
-  useEffect(() => () => { if (saveTimer.current) window.clearTimeout(saveTimer.current); }, []);
+  // Held by the trip's store (planStore.ts), not by this page: it outlives a visit to it, saves one
+  // edit at a time, and puts what other people saved together with what's typed here.
+  const store = planStore(trip.id);
+  const { doc, status, error: saveError, held } = usePlan(trip.id);
+  // An edit made just before leaving goes out now; the store sees it through.
+  useEffect(() => () => { store.release(); void store.save(); }, [store]);
 
   // ---------- which day is on screen ----------
   // Tracked by the day's id, not its date: moving a day to another date must not lose your place,
   // and two days swapping dates must not silently swap which one you were looking at.
   const days = useMemo(() => doc?.days || [], [doc]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  /** The date it was on: a newly generated plan has other days, and stays open on the same one. */
+  const activeDateRef = useRef<string | null>(null);
   useEffect(() => {
     if (days.length === 0) return void setActiveId(null);
     setActiveId((cur) => {
       if (cur && days.some((d) => d.id === cur)) return cur;
-      const today = isoDate(new Date());
-      return (days.find((d) => d.date >= today) ?? days[0]).id;
+      const from = activeDateRef.current ?? isoDate(new Date());
+      return (days.find((d) => d.date >= from) ?? days[0]).id;
     });
   }, [days]);
   const activeIdRef = useRef<string | null>(null);
@@ -220,6 +182,7 @@ export default function PlanTab({
   const dayIndex = days.findIndex((d) => d.id === activeId);
   const day: PlanDay | null = dayIndex >= 0 ? days[dayIndex] : null;
   const activeDate = day?.date ?? null;
+  useEffect(() => { if (activeDate) activeDateRef.current = activeDate; }, [activeDate]);
   const activeLeg: Leg | null = activeDate ? legForDate(activeDate, legs) : null;
   const mode: TransportMode = activeLeg?.transport || "";
   /** Jump the strip to whichever day now sits on this date — used by the advisor's date links. */
@@ -234,6 +197,8 @@ export default function PlanTab({
   const [editingOn, setEditing] = useState(false);
   const editing = editingOn && !ro;
   useEffect(() => { if (ro) setEditing(false); }, [ro]);
+  // Fields that went away with the cursor in them never say it has left, which is what lets go.
+  useEffect(() => { store.release(); }, [store, editing, activeId, day?.items?.length]);
   // The chat outlives that, hidden: what was typed, or the day on offer, is still there to go on
   // with. "Done editing" does close it.
   const [chatOpen, setChatOpen] = useState(false);
@@ -270,6 +235,8 @@ export default function PlanTab({
   // The strip fades out at whichever edge still has days behind it, so a cut-off chip reads as
   // "there's more this way" instead of as a chip that got clipped.
   const stripRef = useRef<HTMLDivElement>(null);
+  const choicesRef = useRef<HTMLDivElement>(null);
+  const strip = days.map((d) => d.id).join();
   const [edges, setEdges] = useState({ left: false, right: false });
   const updateEdges = useCallback(() => {
     const el = stripRef.current;
@@ -284,19 +251,19 @@ export default function PlanTab({
     updateEdges();
     const t = window.setTimeout(updateEdges, 400);
     return () => window.clearTimeout(t);
-  }, [activeId, days, updateEdges]);
+    // Only when another day is opened or the days themselves change places. What's in them changes
+    // with every key, and with every save somebody else makes while this strip is being browsed.
+  }, [activeId, strip, updateEdges]);
   useEffect(() => {
     window.addEventListener("resize", updateEdges);
     return () => window.removeEventListener("resize", updateEdges);
   }, [updateEdges]);
 
   // ---------- mutations ----------
-  function patchDay(patch: Partial<PlanDay>, at = dayIndex) {
-    const cur = docRef.current;
-    if (!cur || at < 0) return;
-    const days = cur.days.slice();
-    days[at] = { ...days[at], ...patch };
-    commit({ ...cur, days });
+  function patchDay(patch: Partial<PlanDay>) {
+    const cur = store.get().doc;
+    if (!cur || !day) return;
+    store.edit({ ...cur, days: cur.days.map((d) => (d.id === day.id ? { ...d, ...patch } : d)) });
   }
 
   function patchItem(index: number, patch: Partial<PlanItem>) {
@@ -333,17 +300,17 @@ export default function PlanTab({
   }
 
   function buildScaffold() {
-    commit(scaffoldPlan(trip, legs, bookings, docRef.current));
+    store.edit(scaffoldPlan(trip, legs, bookings, store.get().doc));
     setEditing(true);
   }
 
   function addMissingDays() {
-    const cur = docRef.current;
+    const cur = store.get().doc;
     if (!cur) return;
     const have = new Set(cur.days.map((d) => d.date));
     const extra = tripDates(trip, legs).filter((d) => !have.has(d)).map((d) => blankDay(d, legs, bookings));
     if (extra.length === 0) return;
-    commit({ ...cur, days: [...cur.days, ...extra].sort((a, b) => a.date.localeCompare(b.date)) });
+    store.edit({ ...cur, days: [...cur.days, ...extra].sort((a, b) => a.date.localeCompare(b.date)) });
   }
 
   async function setLegTransport(leg: Leg, value: TransportMode) {
@@ -394,6 +361,7 @@ export default function PlanTab({
   // list this long, and the ghost's position is the one thing that has to track the finger exactly.
   function startDrag(e: React.PointerEvent, payload: DragPayload) {
     e.preventDefault();
+    if (activeIdRef.current) store.hold(activeIdRef.current, "items");
     setDragging(payload.kind === "item" ? `item-${payload.index}` : `place-${payload.placeId}`);
 
     const src = (e.currentTarget as HTMLElement).closest<HTMLElement>(".tray-card, .item");
@@ -434,6 +402,7 @@ export default function PlanTab({
       setDragging(null);
       setOver(null);
       const landing = target ? applyDrop(payload, target) : null;
+      store.release();
       // Dropped nowhere: the card goes back where it came from, so a mis-drop reads as "that
       // didn't take" rather than as something vanishing.
       settleGhost(target ? landing : origin, target ? null : origin, last, grab);
@@ -506,7 +475,7 @@ export default function PlanTab({
 
   /** Returns the index the item landed at in the visible day, or null when it went elsewhere. */
   function applyDrop(payload: DragPayload, target: DropTarget): number | null {
-    const cur = docRef.current;
+    const cur = store.get().doc;
     const dayId = activeIdRef.current;
     if (!cur || !dayId) return null;
     const days = cur.days.map((d) => ({ ...d, items: [...(d.items || [])] }));
@@ -529,7 +498,7 @@ export default function PlanTab({
     if (target.kind === "tray") {
       // Dragging a scheduled item back to the tray unschedules it; a tray place dropped on the
       // tray is a no-op, and the splice above never touched it.
-      commit({ ...cur, days });
+      store.edit({ ...cur, days });
       setSelected(null);
       return null;
     }
@@ -539,7 +508,7 @@ export default function PlanTab({
       if (tj < 0) return null;
       const dest = days[tj];
       dest.items.push({ ...moving, time: timeAt(dest.items, dest.items.length, dest.wake_time) });
-      commit({ ...cur, days });
+      store.edit({ ...cur, days });
       setSelected(null);
       return null;
     }
@@ -550,7 +519,7 @@ export default function PlanTab({
     idx = Math.max(0, Math.min(source.items.length, idx));
     const time = payload.kind === "item" ? moving.time : timeAt(source.items, idx, source.wake_time);
     source.items.splice(idx, 0, { ...moving, time });
-    commit({ ...cur, days });
+    store.edit({ ...cur, days });
     setSelected(null);
     return idx;
   }
@@ -587,9 +556,9 @@ export default function PlanTab({
 
   // ---------- moving a day to another date ----------
   function moveDay(date: string | null) {
-    const cur = docRef.current;
+    const cur = store.get().doc;
     if (!cur || !day || !date || date === day.date) return;
-    commit(moveDayToDate(cur, day.id, date));
+    store.edit(moveDayToDate(cur, day.id, date));
   }
   const dateTakenBy = (date: string) => days.find((d) => d.date === date && d.id !== day?.id);
 
@@ -599,9 +568,7 @@ export default function PlanTab({
   // The places a proposal has already put on the trip, for when the signal goes half-way through:
   // "Use this day" again goes on from there instead of adding the first ones a second time.
   const createdFor = useRef(new WeakMap<ChatProposal, Map<string, number>>());
-  async function applyChatProposal(proposal: ChatProposal) {
-    const cur = docRef.current;
-    if (!cur || !day) return;
+  async function applyChatProposal(proposal: ChatProposal, dayId: string) {
     const refToId = createdFor.current.get(proposal) ?? new Map<string, number>();
     createdFor.current.set(proposal, refToId);
     for (const np of proposal.new_places) {
@@ -625,10 +592,12 @@ export default function PlanTab({
         place_id: new_place_ref ? refToId.get(new_place_ref) ?? null : it.place_id ?? null,
       };
     });
-    const nextDays = cur.days.map((d) =>
-      d.id === day.id ? { ...d, summary: proposal.summary, wake_time: proposal.wake_time, items } : d
-    );
-    commit({ ...cur, days: nextDays });
+    // Read only now: adding the places took a while, and the plan may have been edited meanwhile.
+    const cur = store.get().doc;
+    if (!cur?.days.some((d) => d.id === dayId)) throw new Error("That day is no longer in the plan.");
+    store.edit({ ...cur, days: cur.days.map((d) =>
+      d.id === dayId ? { ...d, summary: proposal.summary, wake_time: proposal.wake_time, items } : d
+    ) });
     setSelected(null);
     if (proposal.new_places.length) await refresh();
   }
@@ -741,8 +710,8 @@ export default function PlanTab({
         <div className="row spread plan-head">
           <h2>
             Daily plan {stampAt && <span className="hint" title={stampAt.toLocaleString()}>{stamp}</span>}
-            {saveState === "saving" && <span className="hint"> · saving…</span>}
-            {saveState === "saved" && <span className="hint"> · saved</span>}
+            {status === "saving" && <span className="hint"> · saving…</span>}
+            {status === "saved" && Object.keys(held).length === 0 && <span className="hint"> · saved</span>}
           </h2>
           <div className="plan-head-actions">
             <button
@@ -774,14 +743,27 @@ export default function PlanTab({
           </div>
         )}
 
-        {/* An edit made as the signal dropped stays on screen, unsaved, until this sends it. */}
-        {saveState === "error" && (
-          <div className="alert icon-line">
-            <TriangleAlert size={13} /> <span className="grow">Couldn't save: {saveError}</span>
-            <button className={`inline${unavailable(ro)}`} aria-disabled={ro || undefined}
-              onClick={guard(() => { if (docRef.current) void flush(docRef.current); })}>Try again</button>
+        {/* An edit made as the connection dropped stays on screen, and goes out by itself once it's back. */}
+        {saveError && (
+          <div className="alert icon-line" role="status">
+            <TriangleAlert size={13} />
+            <span className="grow">
+              {saveError.offline
+                ? "Your last change isn't saved yet. It will be once TripPlanner can be reached, so keep the app open."
+                : `Couldn't save: ${saveError.message}`}
+            </span>
+            {saveError.refused
+              ? <button className="inline" onClick={() => store.discard()}>Show the saved plan</button>
+              : !ro && <button className="inline" onClick={() => void store.save()}>Try again</button>}
           </div>
         )}
+        <div ref={choicesRef}>
+          {doc.days.filter((d) => held[d.id]).map((d) => (
+            <ChangedElsewhere key={d.id} date={d.date} other={held[d.id]}
+              onOpen={d.id === activeId ? undefined : () => setActiveId(d.id)}
+              onChoose={(whose) => store.choose(d.id, whose)} />
+          ))}
+        </div>
         {doc.notes && <p className="hint" dir="auto">{doc.notes}</p>}
 
         {/* Day navigation. In edit mode each chip is also a drop target, which is how an item
@@ -794,17 +776,26 @@ export default function PlanTab({
             <div className="day-strip" ref={stripRef} onScroll={updateEdges}>
               {doc.days.map((d) => (
                 <button
-                  key={d.date}
+                  key={d.id}
                   data-drop={editing ? "day" : undefined}
                   data-day={d.id}
                   className={`day-chip${d.id === activeId ? " active" : ""}${over === `day-${d.id}` ? " drag-over" : ""}`}
-                  onClick={() => setActiveId(d.id)}
+                  onClick={() => {
+                    setActiveId(d.id);
+                    if (held[d.id]) choicesRef.current?.scrollIntoView({ block: "nearest" });
+                  }}
                 >
                   <span className="day-chip-top">
                     <span className="day-chip-dow">{weekday(d.date)}</span>
-                    <span className="day-chip-count">
-                      {d.items?.length || 0} {(d.items?.length || 0) === 1 ? "stop" : "stops"}
-                    </span>
+                    {/* The strip stays put while the day scrolls, so this is seen while a stop further
+                        down is being edited; the choice itself waits above the strip. */}
+                    {held[d.id] ? (
+                      <span className="day-chip-count unsaved"><TriangleAlert size={10} /> Not saved</span>
+                    ) : (
+                      <span className="day-chip-count">
+                        {d.items?.length || 0} {(d.items?.length || 0) === 1 ? "stop" : "stops"}
+                      </span>
+                    )}
                   </span>
                   <span className="day-chip-date">{fmtDayShort(d.date)}</span>
                   <span className="day-chip-city" dir="auto">{d.city || "—"}</span>
@@ -826,7 +817,12 @@ export default function PlanTab({
         )}
 
         {day && (
-          <div className="day-card day-card-full">
+          // While the cursor is in one of its fields, what other people change waits: a list that
+          // moved under it would put the next letter into another stop.
+          <div className="day-card day-card-full" onBlur={() => store.release()}
+            onFocus={(e) => {
+              if (e.target.matches("input, select, textarea")) store.hold(day.id, e.target.closest(".plan-items") ? "items" : "summary");
+            }}>
             <div className="day-head">
               <strong>{fmtDayLabel(day.date)}</strong> · <span dir="auto">{day.city}</span>
               <span className="grow" />

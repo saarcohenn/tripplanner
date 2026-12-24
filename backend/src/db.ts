@@ -286,6 +286,11 @@ addColumn("legs", "transport TEXT DEFAULT ''"); // '' | transit | car | walk | t
 // the UI can say "generated" vs "edited", and `edited_at` tracks the last manual save.
 addColumn("plans", "mode TEXT DEFAULT 'llm'"); // llm | manual
 addColumn("plans", "edited_at TEXT");
+// Goes up by one on every write of plan_json. A save says which one it started from, so a save made
+// on an older version of the plan is sent back instead of wiping what somebody else saved since.
+addColumn("plans", "revision INTEGER NOT NULL DEFAULT 1");
+// The revision the advisor read, so "you've edited the plan since" goes once it has read it again.
+addColumn("plans", "advised_revision INTEGER");
 
 // 'museum' was dropped in favour of 'attractions' and 'landmarks'. Left alone, those places would
 // keep a category no dropdown offers and no colour maps — they'd fall through to the "other" grey

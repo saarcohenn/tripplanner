@@ -199,15 +199,16 @@ test("an odd plan is handed out in the shape the pages read; the app's own comes
   });
   assert.equal(job.status, "done", job.error);
   const read = async () => JSON.parse((await call("GET", `/trips/${tripId}`)).body.plan.plan_json);
+  const noIds = (doc: any) => ({ ...doc, days: doc.days.map(({ id, ...day }: any) => day) }); // plan.test.ts has those
   const clean = {
     days: [{ date: "Day 1", city: "", warnings: ["Too long"], items: [{ time: "09:00", title: "Walk", place_id: 7, duration_min: 60 }] }, { date: "", items: [], summary: "Rest.\nNothing booked." }],
   };
-  assert.deepEqual(await read(), clean);
+  assert.deepEqual(noIds(await read()), clean);
   // The same answer, stored as it came by an older version.
   db.prepare("UPDATE plans SET plan_json = ?, advisor_json = ? WHERE trip_id = ?").run(
     JSON.stringify({ days: [null, { date: "2026-12-01", items: null }] }), JSON.stringify({ overall: { a: 1 }, pacing_alerts: "slow down", day_notes: [null] }), tripId
   );
-  assert.deepEqual(await read(), { days: [{ date: "2026-12-01", items: [] }] });
+  assert.deepEqual(noIds(await read()), { days: [{ date: "2026-12-01", items: [] }] });
   assert.equal((await call("GET", `/trips/${tripId}`)).body.plan.advisor_json, '{"overall":"","pacing_alerts":[],"day_notes":[]}');
   db.prepare("UPDATE plans SET plan_json = '{\"error\":\"no\"}' WHERE trip_id = ?").run(tripId);
   assert.deepEqual(await read(), { error: "no", days: [] });

@@ -371,7 +371,8 @@ export default function ProfileTab({ currentUser, onUserUpdate, logout }: {
       </div>
       <label className="block row">
         <input type="checkbox" checked={autoReplan} onChange={(e) => setAutoReplan(e.target.checked)} />
-        Auto-replan: regenerate the daily plan automatically a few seconds after the trip changes
+        Auto-replan: regenerate the daily plan automatically a few seconds after the trip changes,
+        unless it was edited by hand
       </label>
 
       <div className="row spread">

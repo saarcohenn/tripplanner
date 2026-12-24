@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BedDouble, Clock, CloudOff, Flame, Hourglass, RefreshCw, Sparkles, Sunrise, TrainFront, TriangleAlert,
   Wallet, Wind,
 } from "lucide-react";
 import { api } from "../api";
 import { connection, OfflineError, readOnly, useConnection } from "../connection";
+import { planStore } from "../planStore";
 import type { DayAdvice, DayAdviceResult, PlanDay } from "../types";
 
 const POINT_ICON: Record<string, typeof Flame> = {
@@ -31,7 +32,11 @@ export default function DayAdvisor({ tripId, day, llmReady }: {
   const [advice, setAdvice] = useState<DayAdvice | null>(null);
   const [stale, setStale] = useState(false);
   const [at, setAt] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // The day being read, not just "busy": another one may be open by the time the answer comes.
+  const [reading, setReading] = useState<string | null>(null);
+  const busy = reading === day.id;
+  const openDay = useRef(day.id);
+  openDay.current = day.id;
   const [error, setError] = useState<string | null>(null);
   // Read-only, the read on screen is the one kept for the road; asking again needs a connection.
   const conn = useConnection();
@@ -59,17 +64,20 @@ export default function DayAdvisor({ tripId, day, llmReady }: {
 
   async function run(refresh: boolean) {
     if (readOnly(connection.get())) return connection.blocked();
-    setBusy(true);
+    const asked = day.id;
+    setReading(asked);
     setError(null);
     try {
-      const r = await api.post<DayAdviceResult>(`/trips/${tripId}/plan/day-advice`, { day_id: day.id, refresh });
+      await planStore(tripId).save(); // it reads what's saved
+      const r = await api.post<DayAdviceResult>(`/trips/${tripId}/plan/day-advice`, { day_id: asked, refresh });
+      if (openDay.current !== asked) return;
       setAdvice(r.advice);
       setStale(r.stale);
       setAt(r.generated_at);
     } catch (e: any) {
-      setError(e.message);
+      if (openDay.current === asked) setError(e.message);
     } finally {
-      setBusy(false);
+      setReading((cur) => (cur === asked ? null : cur));
     }
   }
 

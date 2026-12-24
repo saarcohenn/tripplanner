@@ -11,6 +11,7 @@ import {
 import { requireUser, requireAdmin, safeUser, hashPassword, parseSidCookie } from "./auth.js";
 import { assertTripAccess, assertTripWrite, ensurePersonalRoom, roomIdsForUser } from "./rooms.js";
 import { fetchSharedList } from "./gmapsList.js";
+import { isPlan, withDayIds } from "./planDoc.js";
 import { getHistory, getLatest, isIsoDate, MAX_DATES, MAX_SYMBOLS } from "./fx.js";
 import { hhmmOrBlank as hhmm, sanitizeProposal, searchQueries, type Candidate } from "./dayChat.js";
 import { once } from "./once.js";
@@ -397,10 +398,15 @@ for (const [name, spec] of Object.entries(children)) {
 // queued, the work runs detached, and /trips/:id/events streams the result when it lands. This is
 // what actually fixes the "Generate Plan" request dying mid-flight on slow models: the browser's
 // HTTP request to us completes in milliseconds, so it has nothing left to time out on.
-const jobListeners = new Map<number, Set<(job: any) => void>>();
+const tripListeners = new Map<number, Set<(event: "job" | "plan", data: unknown) => void>>();
 
-function notifyJob(tripId: number, job: any) {
-  for (const fn of jobListeners.get(tripId) || []) fn(job);
+function tell(tripId: number, event: "job" | "plan", data: unknown) {
+  for (const fn of tripListeners.get(tripId) || []) fn(event, data);
+}
+
+/** Which version of the plan the trip has now: what open apps compare theirs with. */
+function planMark(tripId: number) {
+  return db.prepare("SELECT id, revision FROM plans WHERE trip_id = ? ORDER BY id DESC LIMIT 1").get(tripId) ?? null;
 }
 
 function latestJob(tripId: number) {
@@ -412,6 +418,9 @@ function latestJob(tripId: number) {
 function startJob(tripId: number, kind: "plan" | "advisor", work: () => Promise<{ planId: number }>) {
   const r = db.prepare(`INSERT INTO plan_jobs (trip_id, kind, status) VALUES (?, ?, 'running')`).run(tripId, kind);
   const job = latestJob(tripId);
+  // Everyone with the trip open hears it now, not only whoever asked: a new plan replaces this one,
+  // and what they change until it lands goes with the old one.
+  tell(tripId, "job", job);
   void (async () => {
     try {
       const { planId } = await work();
@@ -421,7 +430,7 @@ function startJob(tripId: number, kind: "plan" | "advisor", work: () => Promise<
       db.prepare("UPDATE plan_jobs SET status = 'error', error = ?, finished_at = datetime('now') WHERE id = ?")
         .run(String(e.message || e).slice(0, 2000), r.lastInsertRowid);
     }
-    notifyJob(tripId, latestJob(tripId));
+    tell(tripId, "job", latestJob(tripId));
   })();
   return job;
 }
@@ -439,10 +448,11 @@ api.post("/trips/:id/generate-plan", wrap(async (req, res) => {
   const job = startJob(tripId, "plan", async () => {
     const p = planPrompt(b, user.plan_system_prompt);
     const raw = await complete(p.system, p.user, cfg, "plan", user.id);
-    const plan = tidy(extractJson(raw));
+    const answer = tidy(extractJson(raw));
     // Valid JSON that isn't a plan (an apology, the days under another name) used to replace the
     // plan and take the Plan page down, with Regenerate on it: no way back in the app.
-    if (!plan.days?.length) throw new Error("The AI's answer had no days in it, so nothing was changed. Try again.");
+    if (!answer.days?.length) throw new Error("The AI's answer had no days in it, so nothing was changed. Try again.");
+    const plan = withDayIds(answer as { days: any[] }, true);
 
     // The advisor review is a separate, best-effort LLM call. A slow or failing advisor must never
     // throw away a plan that already took real time/money to generate — it's re-triggerable via /advise.
@@ -456,8 +466,8 @@ api.post("/trips/:id/generate-plan", wrap(async (req, res) => {
     }
 
     const r = db.prepare(
-      `INSERT INTO plans (trip_id, plan_version, plan_json, advisor_json) VALUES (?,?,?,?)`
-    ).run(tripId, version, JSON.stringify(plan), advisorJson);
+      `INSERT INTO plans (trip_id, plan_version, plan_json, advisor_json, advised_revision) VALUES (?,?,?,?,?)`
+    ).run(tripId, version, JSON.stringify(plan), advisorJson, advisorJson && 1);
     // A generated plan moves the trip into the "planned" (green) stage.
     db.prepare("UPDATE trips SET stage = 'planned' WHERE id = ?").run(tripId);
     return { planId: Number(r.lastInsertRowid) };
@@ -480,7 +490,8 @@ api.post("/trips/:id/advise", wrap(async (req, res) => {
     const a = advisorPrompt(b, plan.plan_json);
     const advRaw = await complete(a.system, a.user, cfg, "advisor", user.id);
     const advisor = tidy(extractJson(advRaw));
-    db.prepare("UPDATE plans SET advisor_json = ? WHERE id = ?").run(JSON.stringify(advisor), plan.id);
+    db.prepare("UPDATE plans SET advisor_json = ?, advised_revision = ? WHERE id = ?")
+      .run(JSON.stringify(advisor), plan.revision, plan.id);
     return { planId: plan.id };
   });
   res.status(202).json(job);
@@ -493,21 +504,29 @@ api.post("/trips/:id/advise", wrap(async (req, res) => {
 api.put("/trips/:id/plan", wrap((req, res) => {
   const tripId = Number(req.params.id);
   assertTripWrite(req.user.id, tripId);
-  const doc = req.body.plan;
-  if (!doc || !Array.isArray(doc.days)) {
+  if (!isPlan(req.body.plan)) {
     throw Object.assign(new Error("plan.days is required"), { status: 400 });
   }
   const trip: any = db.prepare("SELECT plan_version FROM trips WHERE id = ?").get(tripId);
   if (!trip) throw Object.assign(new Error("Trip not found"), { status: 404 });
   const mode = req.body.mode === "llm" ? "llm" : "manual";
-  const json = JSON.stringify(doc);
-  const existing: any = db.prepare("SELECT id FROM plans WHERE trip_id = ? ORDER BY id DESC LIMIT 1").get(tripId);
+  const existing = latestPlan(tripId);
+
+  // Which plan this save was made from: { id, revision }, or null for "there was none". When the
+  // trip has another one by now, somebody else saved in between. Nothing is written, and the plan
+  // that's there goes back so the app can put the two together and send the result. An app from
+  // before this sends no base and is saved as it always was.
+  const { base } = req.body;
+  if (base !== undefined && (base?.id !== existing?.id || base?.revision !== existing?.revision)) {
+    return void res.status(409).json({ error: "The plan has changed since you opened it.", plan: existing });
+  }
 
   // Saving by hand re-marks the plan as current: the user just reconciled it with whatever
   // changed, so the "plan is out of date" banner has nothing left to complain about.
+  const json = JSON.stringify(withDayIds(req.body.plan));
   if (existing) {
     db.prepare(
-      `UPDATE plans SET plan_json = ?, mode = ?, plan_version = ?, edited_at = datetime('now') WHERE id = ?`
+      `UPDATE plans SET plan_json = ?, mode = ?, plan_version = ?, edited_at = datetime('now'), revision = revision + 1 WHERE id = ?`
     ).run(json, mode, trip.plan_version, existing.id);
   } else {
     db.prepare(
@@ -516,6 +535,8 @@ api.put("/trips/:id/plan", wrap((req, res) => {
   }
   db.prepare("UPDATE trips SET stage = 'planned' WHERE id = ?").run(tripId);
   res.json(latestPlan(tripId));
+  // Every other app with this trip open reads it again; the one that saved already has it.
+  tell(tripId, "plan", planMark(tripId));
 }));
 
 // ---------- per-day chat ----------
@@ -688,7 +709,7 @@ api.get("/trips/:id/plan/day-advice", wrap((req, res) => {
   assertTripAccess(req.user.id, tripId);
   const dayId = String(req.query.day_id || "");
   if (!dayId) throw Object.assign(new Error("day_id is required"), { status: 400 });
-  const row = db.prepare("SELECT json, content_hash, generated_at FROM day_advice WHERE day_id = ?").get(dayId) as
+  const row = db.prepare("SELECT json, content_hash, generated_at FROM day_advice WHERE day_id = ? AND trip_id = ?").get(dayId, tripId) as
     | { json: string; content_hash: string; generated_at: string }
     | undefined;
   if (!row) return void res.json({ advice: null, stale: false, generated_at: null });
@@ -710,7 +731,7 @@ api.post("/trips/:id/plan/day-advice", wrap(async (req, res) => {
 
   const { bundle, day, before, after, transport } = dayContext(tripId, dayId);
   const hash = dayFingerprint(day, transport);
-  const existing = db.prepare("SELECT json, content_hash, generated_at FROM day_advice WHERE day_id = ?").get(dayId) as
+  const existing = db.prepare("SELECT json, content_hash, generated_at FROM day_advice WHERE day_id = ? AND trip_id = ?").get(dayId, tripId) as
     | { json: string; content_hash: string; generated_at: string }
     | undefined;
   if (existing && existing.content_hash === hash && !req.body.refresh) {
@@ -732,10 +753,13 @@ api.post("/trips/:id/plan/day-advice", wrap(async (req, res) => {
   db.prepare(
     `INSERT INTO day_advice (day_id, trip_id, json, content_hash, generated_at) VALUES (?,?,?,?,datetime('now'))
      ON CONFLICT(day_id) DO UPDATE SET json = excluded.json, content_hash = excluded.content_hash,
-       generated_at = excluded.generated_at, trip_id = excluded.trip_id`
+       generated_at = excluded.generated_at WHERE trip_id = excluded.trip_id`
   ).run(dayId, tripId, JSON.stringify(advice), hash);
-  const saved = db.prepare("SELECT generated_at FROM day_advice WHERE day_id = ?").get(dayId) as { generated_at: string };
-  res.json({ advice, stale: false, generated_at: saved.generated_at });
+  // Not kept (undefined) only when another trip's day has this very id: its review stays its own.
+  const saved = db.prepare("SELECT generated_at FROM day_advice WHERE day_id = ? AND trip_id = ?").get(dayId, tripId) as
+    | { generated_at: string }
+    | undefined;
+  res.json({ advice, stale: false, generated_at: saved?.generated_at ?? null });
 }));
 
 // ---------- per-place insights (one small LLM call, cached forever) ----------
@@ -804,15 +828,16 @@ api.get("/trips/:id/events", (req: any, res) => {
   });
   (res as any).flushHeaders?.();
 
-  const send = (job: any) => res.write(`event: job\ndata: ${JSON.stringify(job)}\n\n`);
-  send(latestJob(tripId));
+  const send = (event: "job" | "plan", data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  send("job", latestJob(tripId));
+  send("plan", planMark(tripId));
 
-  if (!jobListeners.has(tripId)) jobListeners.set(tripId, new Set());
-  jobListeners.get(tripId)!.add(send);
+  if (!tripListeners.has(tripId)) tripListeners.set(tripId, new Set());
+  tripListeners.get(tripId)!.add(send);
   const heartbeat = setInterval(() => res.write(":ping\n\n"), 25000);
   req.on("close", () => {
     clearInterval(heartbeat);
-    jobListeners.get(tripId)?.delete(send);
+    tripListeners.get(tripId)?.delete(send);
   });
 });
 
@@ -924,16 +949,17 @@ function tidy(v: unknown): Record<string, any> {
 function latestPlan(tripId: number): any {
   const row: any = db.prepare("SELECT * FROM plans WHERE trip_id = ? ORDER BY id DESC LIMIT 1").get(tripId);
   if (!row) return null;
-  const read = (json: string, list?: string) => {
+  const read = (json: string, plan = false) => {
     try {
       const doc = tidy(JSON.parse(json));
-      if (list) doc[list] ??= [];
-      return JSON.stringify(doc);
+      // Generated and imported plans used to be stored without day ids until their first edit by
+      // hand. Their days get the same ones on every read, made of the row and the day's place in it.
+      return JSON.stringify(plan ? withDayIds({ ...doc, days: doc.days ?? [] }, false, (i) => `p${row.id}-${i}`) : doc);
     } catch {
       return json;
     }
   };
-  return { ...row, plan_json: read(row.plan_json, "days"), advisor_json: row.advisor_json && read(row.advisor_json) };
+  return { ...row, plan_json: read(row.plan_json, true), advisor_json: row.advisor_json && read(row.advisor_json) };
 }
 const TRIP_TYPES = ["oneway", "round", "multicity"] as const;
 
@@ -984,7 +1010,7 @@ const bookingRow = (b: any) => {
  * the name used in the same block; that's resolved to the id it was just given, and a name that
  * matches nothing simply stays unlinked rather than conjuring a place.
  */
-function importedPlan(plan: any, placeIdByName: Map<string, number>): object | null {
+function importedPlan(plan: any, placeIdByName: Map<string, number>): { days: any[]; [field: string]: unknown } | null {
   if (!plan || !Array.isArray(plan.days)) return null;
   const days = plan.days
     .filter((d: any) => isoOrNull(d?.date))
@@ -1077,7 +1103,7 @@ api.post("/import/conversation", wrap(once(async (req, res) => {
       const { plan_version } = db.prepare("SELECT plan_version FROM trips WHERE id = ?").get(tripId) as { plan_version: number };
       db.prepare(
         `INSERT INTO plans (trip_id, plan_version, plan_json, mode, edited_at) VALUES (?,?,?,'manual',datetime('now'))`
-      ).run(tripId, plan_version, JSON.stringify(plan));
+      ).run(tripId, plan_version, JSON.stringify(withDayIds(plan, true)));
       db.prepare("UPDATE trips SET stage = 'planned' WHERE id = ?").run(tripId);
     }
     return tripId;

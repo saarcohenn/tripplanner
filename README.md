@@ -138,7 +138,7 @@ TripPlanner can't be reached it deletes nothing.
 1. **Collect** — add legs, then places (map pin, search, or import). Trip dot is grey.
 2. **Plan** — one click generates the daily guide + advisor review. Trip dot turns **green**.
 3. **Guard** — adding a place to a planned trip asks for confirmation first; any change
-   marks the plan outdated, and with *Auto-replan* on it regenerates itself seconds later.
+   marks the plan outdated, and with *Auto-replan* on it regenerates itself seconds later, unless it was edited by hand.
 
 ### Use it from your AI agent
 
@@ -179,7 +179,9 @@ to-dos and the day-by-day plan) without an LLM key.
    **Overview**, add places from the **Places** tab, then **Plan → Generate**.
 5. Sharing a trip with someone else? Open **Sharing** (under More on a phone), create a room (or use your default
    personal one), invite them by email, and create/move trips into it — every member of
-   a room can see and edit every trip inside it, using their own LLM key.
+   a room can see and edit every trip inside it, using their own LLM key. Two people can edit one plan
+   at the same time: their changes are put together, and where both changed the same thing the app
+   shows both versions and asks.
 
 ### Adding more people
 
@@ -264,6 +266,9 @@ cd frontend && npm install && npm run dev
 
 # backend tests (no network needed: they bring their own stand-in rates server)
 cd backend && npm test
+
+# frontend tests: two people editing one plan, and saving it on a bad line (no browser needed)
+cd frontend && npm test
 ```
 
 The look has written rules: [`.claude/skills/design-system/SKILL.md`](.claude/skills/design-system/SKILL.md)

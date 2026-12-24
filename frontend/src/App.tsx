@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { api, onUnauthorized, type ReadOpts } from "./api";
 import { clearOfflineCopy, connection, OfflineError, probeServer, readOnly, useConnection } from "./connection";
+import { planStore, plans, usePlan } from "./planStore";
 import type { AppConfig, Notification, PlanJob, Trip, TripDetail, User } from "./types";
 import OverviewTab from "./components/OverviewTab";
 import {
@@ -111,6 +112,18 @@ function NeedsConnection({ page, offlineOk, children }: { page: Tab; offlineOk: 
       <p className="hint icon-line">
         <CloudOff size={14} aria-hidden="true" /> {page} needs {conn.status == null ? "a connection. Overview and Plan work offline." : "the server. Overview and Plan work without it."}
       </p>
+    </div>
+  );
+}
+
+/** Leaving Plan doesn't wait for the last save: when that one can't go through, this says so. */
+function UnsavedPlan({ tripId, onOpen }: { tripId: number; onOpen: () => void }) {
+  const { error, held } = usePlan(tripId);
+  if (!error && Object.keys(held).length === 0) return null;
+  return (
+    <div className="banner warn icon-line" role="status">
+      <TriangleAlert size={14} /> <span className="grow">Your last change to the plan isn't saved yet.</span>
+      <button className="inline nowrap" onClick={onOpen}>Open Plan</button>
     </div>
   );
 }
@@ -237,6 +250,8 @@ export default function App() {
       const answer = await Promise.race([read, switched]);
       if (answer === null || dropped()) { abandoned = true; read.catch(() => {}); return null; }
       const { data, savedAt } = answer;
+      // First, so the plan is the live one by the time anything can be edited (connection.fresh()).
+      planStore(selectedId).adopt(data.plan ?? null);
       setDetail(data);
       setUnkeptTrip(null);
       return savedAt == null;
@@ -322,6 +337,14 @@ export default function App() {
     await Promise.all([loadTrips(), loadDetail()]);
   }, [loadTrips, loadDetail]);
 
+  // Plan saves outlive the page they were made on (planStore.ts), so reading the trip again after
+  // one happens here. A trip left meanwhile is read only for its copy, kept for the road.
+  useLayoutEffect(() => {
+    plans.onReread((tripId, saved) => (
+      tripId !== pickedRef.current ? api.get(`/trips/${tripId}`, { background: true }) : saved ? refresh() : loadDetail()
+    ));
+  }, [refresh, loadDetail]);
+
   // Set when the sign-in check failed for want of a connection (and with no copy to open instead).
   const bootFailedOffline = useRef(false);
 
@@ -332,6 +355,7 @@ export default function App() {
     connection.fresh(); // the copy is gone: the next session must not open read-only "updating"
     bootFailedOffline.current = false;
     // Held in memory too: the next account to sign in must not see this one's trip while its own loads.
+    plans.clear();
     setTrips([]);
     setSelectedId(null);
     setDetail(null);
@@ -378,6 +402,9 @@ export default function App() {
   // signal may have gone without the app noticing yet: refused then, the session and the copy stay.
   async function logout() {
     if (connection.get().offline || !(await probeServer())) return connection.blocked();
+    // A change to the plan that isn't saved goes with the session, so that is said first.
+    if (!(await plans.settled())
+      && !window.confirm("Your last change to the plan isn't saved yet, and logging out loses it. Log out anyway?")) return;
     await api.post("/auth/logout");
     await signedOut();
   }
@@ -451,6 +478,21 @@ export default function App() {
     };
   }, [away, authState, retryNow]);
 
+  // Back after half a minute or more in the background: the trip may have moved on. The event stream
+  // says so about the plan, but only once the phone has noticed that the old connection is dead.
+  const hiddenAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (authState !== "ready") return;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") { hiddenAt.current = Date.now(); return; }
+      const gone = hiddenAt.current == null ? 0 : Date.now() - hiddenAt.current;
+      hiddenAt.current = null;
+      if (gone >= 30_000 && !readOnly(connection.get())) refresh().catch(() => {}); // away: retryNow above does it
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [authState, refresh]);
+
   // Once the first screen has its data, and only with signal (never on an offline launch):
   // download the pages the phone needs offline and the likely next ones, and have the worker
   // fill in the reads an offline launch needs (the first launch ran before it was installed).
@@ -465,7 +507,14 @@ export default function App() {
   const planOutdated =
     !!detail && detail.plan != null && detail.plan.plan_version < detail.trip.plan_version;
   const llmReady = !!currentUser?.llm_api_key;
-  const autoReplan = currentUser?.auto_replan === "1";
+  // Never over a plan somebody has edited by hand: that one is only replaced when asked to.
+  const autoReplan = currentUser?.auto_replan === "1" && detail?.plan?.mode !== "manual";
+
+  /** A job was started. This answer can be late: the stream may already have said that it's done, or
+   *  another trip may be open. */
+  const started = (job: PlanJob) => setPlanJob((now) => (
+    job.trip_id !== pickedRef.current || (now && now.id >= job.id) ? now : job
+  ));
 
   // Plan/advisor generation runs as a background job on the server (LLM calls can take minutes on
   // slow/high-end models) — this just kicks it off; the SSE subscription below reports back.
@@ -474,7 +523,9 @@ export default function App() {
     if (readOnly(connection.get())) return connection.blocked();
     setError(null);
     try {
-      setPlanJob(await api.post<PlanJob>(`/trips/${detail.trip.id}/generate-plan`));
+      // An edit still waiting would otherwise land after the new plan, and be put into it.
+      await planStore(detail.trip.id).save();
+      started(await api.post<PlanJob>(`/trips/${detail.trip.id}/generate-plan`));
     } catch (e: any) {
       setError(e.message);
     }
@@ -485,7 +536,8 @@ export default function App() {
     if (readOnly(connection.get())) return connection.blocked();
     setError(null);
     try {
-      setPlanJob(await api.post<PlanJob>(`/trips/${detail.trip.id}/advise`));
+      await planStore(detail.trip.id).save(); // it reads what's saved
+      started(await api.post<PlanJob>(`/trips/${detail.trip.id}/advise`));
     } catch (e: any) {
       setError(e.message);
     }
@@ -511,6 +563,8 @@ export default function App() {
         if (job.status === "done") void loadDetail();
         else if (job.status === "error") setError(job.error || "Generation failed.");
       });
+      // Somebody saved the plan (or did while this phone wasn't connected).
+      es.addEventListener("plan", (ev: MessageEvent) => planStore(selectedId).announced(JSON.parse(ev.data)));
       // The browser reconnects a dropped stream by itself, but gives up for good on any answer that
       // isn't one: a proxy's 502 while the server restarts. "Generating…" then never ended.
       es.onerror = () => {
@@ -521,9 +575,10 @@ export default function App() {
     return () => { window.clearTimeout(again); es.close(); };
   }, [selectedId, loadDetail]);
 
-  const busy = planJob?.status === "running"
-    ? (planJob.kind === "advisor" ? "Re-analyzing plan…" : "Generating plan + advisor review…")
-    : null;
+  const busy = planJob?.status !== "running" ? null
+    : planJob.kind === "advisor" ? "Re-analyzing plan…"
+    : detail?.plan ? "Making a new plan… It will replace this one, and changes made until then will be lost."
+    : "Generating plan + advisor review…";
 
   // Plan watcher: when the trip data changes (places added on the map, legs edited, …)
   // and auto-replan is on, regenerate the daily schedule after a short quiet period. Never from
@@ -536,7 +591,12 @@ export default function App() {
   useEffect(() => {
     if (!planOutdated || !autoReplan || !llmReady || busy || ro || replanFailed) return;
     if (replanTimer.current) window.clearTimeout(replanTimer.current);
-    replanTimer.current = window.setTimeout(() => { replanned.current = change; void generatePlan(); }, 4000);
+    replanTimer.current = window.setTimeout(() => {
+      // An edit by hand still on its way makes it a plan that is only replaced when asked to.
+      if (detail && planStore(detail.trip.id).pending()) return;
+      replanned.current = change;
+      void generatePlan();
+    }, 4000);
     return () => { if (replanTimer.current) window.clearTimeout(replanTimer.current); };
   }, [planOutdated, autoReplan, llmReady, busy, ro, change, replanFailed, generatePlan]);
 
@@ -744,6 +804,7 @@ export default function App() {
             <Hourglass size={14} className="spin-slow" /> {busy}
           </div>
         )}
+        {detail && tab !== "Plan" && <UnsavedPlan tripId={detail.trip.id} onOpen={() => setTab("Plan")} />}
         {planOutdated && !busy && detail && !APP_TABS.includes(tab) && (
           <div className="banner warn">
             Plan is out of date with your latest changes.

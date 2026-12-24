@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, CloudOff, RefreshCw } from "lucide-react";
 import { relativeTime, useMinuteClock } from "../clock";
 import { blocker, useConnection, type Blocker } from "../connection";
+import { reloadApp } from "../planStore";
 
 /** What each kind of "can't reach TripPlanner" says (see blocker() in connection.ts). */
 const WORDS: Record<Blocker, { head: string; line: string; nudged: string; unsure?: string }> = {
@@ -157,7 +158,7 @@ export function OfflineNotice({ offline, why = "offline", savedAt, now = new Dat
           page load shows a sign-in or block page, so there it reloads (never by itself: that drops
           whatever is half typed); once it's dealt with somewhere else, the app notices on its own. */}
       {offline && why === "gate" ? (
-        <button className="inline banner-retry" onClick={() => window.location.reload()}>Reload</button>
+        <button className="inline banner-retry" onClick={reloadApp}>Reload</button>
       ) : offline && onRetry && (
         <button className="inline banner-retry" onClick={retry}>{trying ? "Trying…" : "Retry"}</button>
       )}

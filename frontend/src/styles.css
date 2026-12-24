@@ -870,6 +870,7 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
 .alert.type-early_wake { border-left-color: var(--warn); }
 .alert.type-rest_needed { border-left-color: var(--warn); }
 .alert.small { font-size: 12px; padding: 5px 10px; }
+.alert > details[open] { padding-bottom: 8px; }
 
 .chip {
   font-size: 11px; padding: 3px 10px; border-radius: 999px;
@@ -1265,6 +1266,9 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
 /* The count says what it counts ("3 stops") — a bare number in the corner read as a date. */
 .day-chip-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; justify-self: stretch; }
 .day-chip-count { font-size: 10px; font-weight: 600; opacity: 0.75; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* A day two people changed, until one version is picked. Its ink, icon and words say it: red on the
+   open day's dark chip would be unreadable. */
+.day-chip-count.unsaved { display: inline-flex; align-items: center; gap: 3px; opacity: 1; }
 .day-card-full { animation: none; }
 .day-card-full:hover { box-shadow: var(--shadow); border-color: var(--border); }
 .day-card-full .day-head { flex-wrap: wrap; }

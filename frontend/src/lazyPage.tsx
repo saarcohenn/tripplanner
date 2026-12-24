@@ -1,5 +1,6 @@
 import { lazy, type ComponentType } from "react";
 import { connection, probeServer } from "./connection";
+import { plans } from "./planStore";
 
 /**
  * A page loaded on demand: its code is a separate file the phone downloads when the page is
@@ -33,12 +34,13 @@ const RELOADED = "chunkReloaded:";
  * the page and App keeps the trip. Never offline or while the server isn't answering (the reload
  * would swap the working app for an error page or the login screen). Never twice for the same
  * page until it has loaded, however long the reload takes, so a file missing for good can't loop.
- * And never without sessionStorage, which holds that record. Every other case falls through to
- * ErrorBoundary's notice and its Reload button.
+ * And never without sessionStorage, which holds that record, or over a change to the plan that
+ * isn't saved yet: it would go with the page. Every other case falls through to ErrorBoundary's
+ * notice and its Reload button.
  */
 async function recover(err: unknown, reloadKey?: string): Promise<never> {
   if (navigator.onLine !== false) await probeServer();
-  if (reloadKey && !looksOffline()) {
+  if (reloadKey && !looksOffline() && (await plans.settled())) {
     try {
       if (!sessionStorage.getItem(RELOADED + reloadKey)) {
         sessionStorage.setItem(RELOADED + reloadKey, "1");

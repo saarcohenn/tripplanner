@@ -34,13 +34,14 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
   // still works.
   const ro = readOnly(useConnection());
   const [form, setForm] = useState({ ...trip });
-  // The form is seeded once, maybe from the copy. While locked it follows the trip on screen, so
-  // the live trip is in it by the time it unlocks; anything typed before the signal dropped and
-  // not saved yet is kept. `gen` remounts an open leg's fields, which hold their own values.
+  // The form follows the trip on screen (the copy first, the live trip after it, then whatever
+  // somebody else saves), field by field: anything typed here and not saved yet is kept. `gen`
+  // remounts an open leg's fields, which hold their own values.
   const [seed, setSeed] = useState({ detail, gen: 0 });
   if (detail !== seed.detail) {
-    const untouched = JSON.stringify(form) === JSON.stringify({ ...seed.detail.trip });
-    if (ro && untouched) setForm({ ...trip });
+    const was = seed.detail.trip;
+    const typed = Object.entries(form).filter(([k, v]) => v !== was[k as keyof typeof was]);
+    setForm({ ...trip, ...Object.fromEntries(typed) });
     setSeed({ detail, gen: ro ? seed.gen + 1 : seed.gen });
   }
   const [newLeg, setNewLeg] = useState({ city: "", country: "", arrive_date: "", depart_date: "" });
@@ -51,14 +52,19 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
   const [dragId, setDragId] = useState<number | null>(null);
   const [overId, setOverId] = useState<number | null>(null);
 
+  /** The form's fields the way they're stored. */
+  const stored = (t: typeof form) => ({
+    name: t.name, trip_type: t.trip_type, start_date: t.start_date || null,
+    end_date: t.end_date || null, home_city: t.home_city,
+    home_airport: (t.home_airport || "").trim().toUpperCase(),
+    budget: t.budget === null || t.budget === ("" as any) ? null : Number(t.budget),
+    currency: t.currency, notes: t.notes,
+  });
+
   async function saveTrip() {
-    await api.put(`/trips/${trip.id}`, {
-      name: form.name, trip_type: form.trip_type, start_date: form.start_date || null,
-      end_date: form.end_date || null, home_city: form.home_city,
-      home_airport: (form.home_airport || "").trim().toUpperCase(),
-      budget: form.budget === null || form.budget === ("" as any) ? null : Number(form.budget),
-      currency: form.currency, notes: form.notes,
-    });
+    // Only what was changed here: somebody else may have changed the rest since it was read.
+    const was: Record<string, unknown> = stored(trip);
+    await api.put(`/trips/${trip.id}`, Object.fromEntries(Object.entries(stored(form)).filter(([k, v]) => v !== was[k])));
     await refresh();
   }
 

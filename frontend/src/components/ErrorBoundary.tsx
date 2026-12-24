@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { RotateCcw, TriangleAlert, WifiOff } from "lucide-react";
 import { connection } from "../connection";
 import { looksOffline } from "../lazyPage";
+import { reloadApp } from "../planStore";
 
 type Props = {
   children: ReactNode;
@@ -121,7 +122,7 @@ export function PageNotice({ offline, offlineOk = false, onBack }: { offline: bo
 function CardActions({ onBack }: { onBack?: () => void }) {
   return (
     <div className="row wrap">
-      <button className="primary btn-icon" onClick={() => window.location.reload()}>
+      <button className="primary btn-icon" onClick={reloadApp}>
         <RotateCcw size={14} /> Reload
       </button>
       {onBack && <button onClick={onBack}>Back to Overview</button>}
