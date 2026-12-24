@@ -292,6 +292,9 @@ addColumn("plans", "edited_at TEXT");
 // Goes up by one on every write of plan_json. A save says which one it started from, so a save made
 // on an older version of the plan is sent back instead of wiping what somebody else saved since.
 addColumn("plans", "revision INTEGER NOT NULL DEFAULT 1");
+// What the app called the last saves of this plan. One that got no answer is looked up here once the
+// line is back: if it's in, the app has only its later edits left to put in, and asks nobody about its own.
+addColumn("plans", "saves TEXT NOT NULL DEFAULT ''");
 // The revision the advisor read, so "you've edited the plan since" goes once it has read it again.
 addColumn("plans", "advised_revision INTEGER");
 

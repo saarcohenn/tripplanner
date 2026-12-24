@@ -2,7 +2,7 @@
 // else saved in between, this works out who changed what since both started from the same version.
 // Pure and dependency-free, like plan.ts, so it can be tested without a browser.
 
-import type { PlanDay, PlanDoc } from "./types";
+import type { PlanDay, PlanDoc, PlanItem } from "./types";
 
 /** The parts of a day a person changes. The rest (its city, alarm, warnings) came with the plan. */
 const PARTS = ["summary", "wake_time", "items"] as const;
@@ -32,7 +32,9 @@ export function withHeld(doc: PlanDoc, held: Held): PlanDoc {
   return { ...doc, days: doc.days.map((d) => (held[d.id] ? { ...d, ...held[d.id] } : d)) };
 }
 
-/** Only what the trip itself put there (bookings, arrivals): a day nobody has worked on yet. */
+/** What the trip itself puts on a day: bookings, arrivals. */
+const fixed = (d: PlanDay) => (d.items || []).filter((it) => it.pinned);
+/** Only that: a day nobody has worked on yet. */
 const untouched = (d: PlanDay) => !d.summary && (d.items || []).every((it) => it.pinned);
 
 type Trio = { was?: PlanDay; mine?: PlanDay; theirs?: PlanDay };
@@ -57,6 +59,41 @@ function lineUp(base: PlanDoc | null, mine: PlanDoc, theirs: PlanDoc): Trio[] {
   return [...out, ...ours];
 }
 
+/** The stops of `a` that `b` hasn't got, one for one. A stop that is moved gets a new time, so that doesn't count. */
+function minus(a: PlanItem[] = [], b: PlanItem[] = []): PlanItem[] {
+  const rest = [...b];
+  return a.filter((it) => {
+    const i = rest.findIndex((x) => same({ ...x, time: "" }, { ...it, time: "" }));
+    if (i >= 0) rest.splice(i, 1);
+    return i < 0;
+  });
+}
+
+/**
+ * One version of a day's stops (`own`), with what the other person moved between this day and
+ * another one moved in it too. A move changes two days, and only one of them may be waiting for a
+ * choice: whichever version was picked, the stop could end up on neither day, or on both.
+ */
+function withMoves(own: PlanItem[] | undefined, here: Trio, by: "mine" | "theirs", trios: Trio[], typing = false): PlanItem[] {
+  const came = (t: Trio) => minus(t[by]?.items, t.was?.items);
+  const went = (t: Trio) => minus(t.was?.items, t[by]?.items);
+  const both = (a: PlanItem[], b: PlanItem[]) => minus(a, minus(a, b));
+  const others = trios.filter((t) => t !== here);
+  const movedIn = both(came(here), others.flatMap(went));
+  const movedOut = both(went(here), others.flatMap(came));
+  // With the cursor in this list nothing is taken out of it: the next letter would land in another stop.
+  return [...(typing ? own ?? [] : minus(own, movedOut)), ...minus(movedIn, minus(own, here.was?.items))];
+}
+
+/** What waits for a choice, after an edit here: a stop moved into or out of such a day is moved in both versions. */
+export function heldAfter(held: Held, was: PlanDoc, now: PlanDoc): Held {
+  const trios = lineUp(was, now, withHeld(was, held));
+  return Object.fromEntries(Object.entries(held).map(([id, parts]) => {
+    const here = trios.find((t) => t.mine?.id === id);
+    return [id, parts.items && here ? { ...parts, items: withMoves(parts.items, here, "mine", trios) } : parts];
+  }));
+}
+
 /** Where the cursor is, or which day's stop is being dragged. */
 export type InHand = { dayId: string; part: "summary" | "items" };
 
@@ -66,23 +103,24 @@ export type Merged = { doc: PlanDoc; held: Held };
  * `mine` and `theirs`, both made from `base`, as one plan. A day, or a part of one, that only one
  * side changed comes from that side. Where both changed the same part differently, mine stays in
  * the plan and theirs comes back in `held`. Only what a person can change is ever held (PARTS):
- * for the rest, and for the date a day is on, theirs counts.
+ * for the rest, and for the date a day is on, theirs counts. A stop either of them dragged to
+ * another day is moved in both versions (withMoves).
  *
  * - `held`: what was already waiting for a choice, by my days' ids. It keeps waiting.
- * - `sent`: a save of mine that got no answer. Whatever the server holds exactly as I sent it is
- *   my own change, not somebody else's.
  * - `inHand`: the part of a day the cursor is in right now. It isn't swapped for theirs without
  *   asking: with another list of stops under it, the next letter would land in another stop.
  */
 export function mergePlans(
   base: PlanDoc | null, mine: PlanDoc, theirs: PlanDoc,
-  { held = {}, sent = null, inHand = null }: { held?: Held; sent?: PlanDoc | null; inHand?: InHand | null } = {},
+  { held = {}, inHand = null }: { held?: Held; inHand?: InHand | null } = {},
 ): Merged {
   const nowHeld: Held = {};
   const moved = new Set<string>();
   const days: PlanDay[] = [];
 
-  for (const { was, mine: m, theirs: t } of lineUp(base, mine, theirs)) {
+  const trios = lineUp(base, mine, theirs);
+  for (const here of trios) {
+    const { was, mine: m, theirs: t } = here;
     if (!m || !t) {
       // On one side only. Added there, or changed there and dropped by the other: kept. Dropped by
       // one and left alone by the other: gone.
@@ -91,23 +129,30 @@ export function mergePlans(
       continue;
     }
     const before = (was ?? {}) as Fields;
-    const atSend = (sent?.days.find((d) => d.id === m.id) ?? {}) as Fields;
     const mineF = m as Fields;
     const theirsF = t as Fields;
     // Both added this date: there is no earlier version, but a side that only has what the trip
-    // itself put there hasn't changed anything.
-    const blank = was ? null : untouched(m) ? mineF : untouched(t) ? theirsF : { summary: "", items: [], wake_time: m.wake_time };
+    // itself put there hasn't changed anything. With both filled in, that is what it was before; of
+    // two wake-up times, nobody can say which one was.
+    const blank: Fields | null = was ? null : untouched(m) ? mineF : untouched(t) ? theirsF : { summary: "", items: fixed(m) };
     const day: Fields = {};
+    const typing = (f: string) => inHand?.dayId === m.id && inHand.part === f;
+    /** Mine stays on screen and theirs waits, unless the moves are all there was between them. */
+    const hold = (f: string) => {
+      const stops = f === "items";
+      day[f] = stops ? withMoves(m.items, here, "theirs", trios, typing(f)) : mineF[f];
+      const other = stops ? withMoves(t.items, here, "mine", trios) : theirsF[f];
+      if (!same(day[f], other)) (nowHeld[t.id] ??= {})[f as "summary"] = other as string;
+    };
     for (const f of new Set([...Object.keys(before), ...Object.keys(mineF), ...Object.keys(theirsF)])) {
       const mineChanged = !same(mineF[f], blank ? blank[f] : before[f]);
       const theirsChanged = !same(theirsF[f], blank ? blank[f] : before[f]);
       if (f === "id" || same(mineF[f], theirsF[f])) day[f] = theirsF[f];
-      else if (held[m.id] && f in held[m.id]) { day[f] = mineF[f]; (nowHeld[t.id] ??= {})[f as "summary"] = theirsF[f] as string; }
-      else if (f in atSend && same(theirsF[f], atSend[f])) day[f] = mineF[f];
-      else if (!mineChanged && !(inHand?.dayId === m.id && inHand.part === f)) day[f] = theirsF[f];
+      else if (held[m.id] && f in held[m.id]) hold(f);
+      else if (!mineChanged && !typing(f)) day[f] = theirsF[f];
       else if (!theirsChanged) day[f] = mineF[f];
       else if (!(PARTS as readonly string[]).includes(f)) day[f] = theirsF[f];
-      else { day[f] = mineF[f]; (nowHeld[t.id] ??= {})[f as "summary"] = theirsF[f] as string; }
+      else hold(f);
     }
     if (day.date !== t.date) moved.add(t.id);
     days.push(day as unknown as PlanDay);

@@ -6,6 +6,7 @@ import {
 import { api, onUnauthorized, quietly, type ReadOpts } from "./api";
 import { clearOfflineCopy, connection, OfflineError, probeServer, readOnly, useConnection } from "./connection";
 import { useDialog, useEscape } from "./popups";
+import { mayReplan } from "./plan";
 import { planStore, plans, usePlan } from "./planStore";
 import type { AppConfig, Notification, PlanJob, Trip, TripDetail, User } from "./types";
 import OverviewTab from "./components/OverviewTab";
@@ -18,7 +19,7 @@ import PageLoading from "./components/PageLoading";
 import SetupAdminForm from "./components/SetupAdminForm";
 import AuthGate from "./components/AuthGate";
 import ErrorBoundary from "./components/ErrorBoundary";
-import OfflineBanner from "./components/OfflineBanner";
+import OfflineBanner, { Said } from "./components/OfflineBanner";
 
 const TABS = ["Overview", "Places", "Plan", "Todos", "Bookings", "Expenses", "Import", "Sharing", "Profile", "Settings"] as const;
 type Tab = (typeof TABS)[number];
@@ -118,13 +119,13 @@ function NeedsConnection({ page, offlineOk, children }: { page: Tab; offlineOk: 
   );
 }
 
-/** Leaving Plan doesn't wait for the last save: when that one can't go through, this says so. */
-function UnsavedPlan({ tripId, onOpen }: { tripId: number; onOpen: () => void }) {
+/** Leaving Plan, or its trip, doesn't wait for the last save: when that one can't go through, this says so. */
+function UnsavedPlan({ tripId, name, onOpen }: { tripId: number; /** Left out for the open trip. */ name?: string; onOpen: () => void }) {
   const { error, held } = usePlan(tripId);
   if (!error && Object.keys(held).length === 0) return null;
   return (
-    <div className="banner warn icon-line" role="status">
-      <TriangleAlert size={14} /> <span className="grow">Your last change to the plan isn't saved yet.</span>
+    <div className="banner warn icon-line">
+      <TriangleAlert size={14} /> <Said>Your last change to the plan{name && <> of <bdi>{name}</bdi></>} isn't saved yet.</Said>
       <button className="inline nowrap" onClick={onOpen}>Open Plan</button>
     </div>
   );
@@ -544,8 +545,7 @@ export default function App() {
   const planOutdated =
     !!detail && detail.plan != null && detail.plan.plan_version < detail.trip.plan_version;
   const llmReady = !!currentUser?.llm_api_key;
-  // Never over a plan somebody has edited by hand: that one is only replaced when asked to.
-  const autoReplan = currentUser?.auto_replan === "1" && detail?.plan?.mode !== "manual";
+  const autoReplan = mayReplan(currentUser?.auto_replan, detail?.plan?.mode);
 
   /** A job was started. This answer can be late: the stream may already have said that it's done, or
    *  another trip may be open. */
@@ -555,18 +555,21 @@ export default function App() {
 
   // Plan/advisor generation runs as a background job on the server (LLM calls can take minutes on
   // slow/high-end models) — this just kicks it off; the SSE subscription below reports back.
-  const generatePlan = useCallback(async () => {
+  // `auto`: nobody asked for it, the trip has changed. The buttons pass their click event here.
+  const generatePlan = useCallback(async (auto?: unknown) => {
     if (!detail) return;
     if (readOnly(connection.get())) return connection.blocked();
     setError(null);
     try {
       // An edit still waiting would otherwise land after the new plan, and be put into it.
       await planStore(detail.trip.id).save();
-      started(await api.post<PlanJob>(`/trips/${detail.trip.id}/generate-plan`));
+      const job = await api.post<PlanJob | null>(`/trips/${detail.trip.id}/generate-plan`, auto === true ? { auto } : undefined);
+      if (job) started(job);
+      else void refreshQuietly().catch(() => {}); // edited by hand since this phone last read it
     } catch (e: any) {
       setError(e.message);
     }
-  }, [detail]);
+  }, [detail, refreshQuietly]);
 
   const reAdvise = useCallback(async () => {
     if (!detail) return;
@@ -648,7 +651,7 @@ export default function App() {
       // An edit by hand still on its way makes it a plan that is only replaced when asked to.
       if (detail && planStore(detail.trip.id).pending()) return;
       replanned.current = change;
-      void generatePlan();
+      void generatePlan(true);
     }, 4000);
     return () => { if (replanTimer.current) window.clearTimeout(replanTimer.current); };
   }, [planOutdated, autoReplan, llmReady, busy, ro, change, replanFailed, generatePlan]);
@@ -860,7 +863,10 @@ export default function App() {
             <Hourglass size={14} className="spin-slow" /> {busy}
           </div>
         )}
-        {detail && tab !== "Plan" && <UnsavedPlan tripId={detail.trip.id} onOpen={() => setTab("Plan")} />}
+        {trips.map((t) => (t.id !== selectedId || tab !== "Plan") && (
+          <UnsavedPlan key={t.id} tripId={t.id} name={t.id === selectedId ? undefined : t.name}
+            onOpen={() => { setSelectedId(t.id); setTab("Plan"); }} />
+        ))}
         {planOutdated && !busy && detail && !APP_TABS.includes(tab) && (
           <div className="banner warn">
             Plan is out of date with your latest changes.

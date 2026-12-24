@@ -440,12 +440,26 @@ function startJob(tripId: number, kind: "plan" | "advisor", work: () => Promise<
   return job;
 }
 
+/** The trip's review, out of the AI's answer. One without a review in it is an error: stored, it would
+ *  replace the review from before with nothing. */
+function review(answer: string): string {
+  const advice = tidy(extractJson(answer));
+  if (!["overall", "drop_suggestions", "pacing_alerts", "day_notes"].some((k) => k in advice)) {
+    throw new Error("The AI's answer had no review in it, so nothing was changed. Try again.");
+  }
+  return JSON.stringify(advice);
+}
+
 api.post("/trips/:id/generate-plan", wrap(async (req, res) => {
   const tripId = Number(req.params.id);
   assertTripWrite(req.user.id, tripId);
   const b = getBundle(tripId);
   const existing: any = latestJob(tripId);
   if (existing?.status === "running") return void res.status(202).json(existing);
+  // `auto`: no one asked, an app with auto-replan on saw that the trip had changed. One that just woke
+  // up may not have heard yet that somebody edited the plan by hand, and that one is never replaced
+  // unasked.
+  if (req.body?.auto === true && latestPlan(tripId)?.mode === "manual") return void res.json(null);
   const user = req.user;
   const cfg = loadLlmConfig(user);
 
@@ -465,7 +479,7 @@ api.post("/trips/:id/generate-plan", wrap(async (req, res) => {
     try {
       const a = advisorPrompt(b, JSON.stringify(plan));
       const advRaw = await complete(a.system, a.user, cfg, "advisor", user.id);
-      advisorJson = JSON.stringify(tidy(extractJson(advRaw)));
+      advisorJson = review(advRaw);
     } catch (e: any) {
       console.error(`Advisor review failed for trip ${tripId} (plan was still saved):`, e.message || e);
     }
@@ -494,9 +508,8 @@ api.post("/trips/:id/advise", wrap(async (req, res) => {
   const job = startJob(tripId, "advisor", async () => {
     const a = advisorPrompt(b, plan.plan_json);
     const advRaw = await complete(a.system, a.user, cfg, "advisor", user.id);
-    const advisor = tidy(extractJson(advRaw));
     db.prepare("UPDATE plans SET advisor_json = ?, advised_revision = ? WHERE id = ?")
-      .run(JSON.stringify(advisor), plan.revision, plan.id);
+      .run(review(advRaw), plan.revision, plan.id);
     return { planId: plan.id };
   });
   res.status(202).json(job);
@@ -529,14 +542,17 @@ api.put("/trips/:id/plan", wrap((req, res) => {
   // Saving by hand re-marks the plan as current: the user just reconciled it with whatever
   // changed, so the "plan is out of date" banner has nothing left to complain about.
   const json = JSON.stringify(withDayIds(req.body.plan));
+  const { save } = req.body;
+  const named = typeof save === "string" && /^[\w-]{1,40}$/.test(save) ? [save] : [];
+  const saves = [...(existing?.saves || "").split(" "), ...named].slice(-100).join(" ").trim();
   if (existing) {
     db.prepare(
-      `UPDATE plans SET plan_json = ?, mode = ?, plan_version = ?, edited_at = datetime('now'), revision = revision + 1 WHERE id = ?`
-    ).run(json, mode, trip.plan_version, existing.id);
+      `UPDATE plans SET plan_json = ?, mode = ?, plan_version = ?, edited_at = datetime('now'), revision = revision + 1, saves = ? WHERE id = ?`
+    ).run(json, mode, trip.plan_version, saves, existing.id);
   } else {
     db.prepare(
-      `INSERT INTO plans (trip_id, plan_version, plan_json, mode, edited_at) VALUES (?,?,?,?,datetime('now'))`
-    ).run(tripId, trip.plan_version, json, mode);
+      `INSERT INTO plans (trip_id, plan_version, plan_json, mode, edited_at, saves) VALUES (?,?,?,?,datetime('now'),?)`
+    ).run(tripId, trip.plan_version, json, mode, saves);
   }
   db.prepare("UPDATE trips SET stage = 'planned' WHERE id = ?").run(tripId);
   res.json(latestPlan(tripId));

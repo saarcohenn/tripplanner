@@ -3,8 +3,10 @@ import {
   Check, Eraser, Hourglass, MapPin, Search, Send, Sparkles, TriangleAlert, Undo2,
 } from "lucide-react";
 import { api } from "../api";
-import { planStore } from "../planStore";
+import { planStore, usePlan } from "../planStore";
 import type { ChatMessage, ChatProposal, ChatTurn, PlanDay } from "../types";
+
+const NONE: ChatMessage[] = [];
 
 /**
  * Editing one day by conversation.
@@ -20,33 +22,30 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
   llmReady: boolean;
   onApply: (proposal: ChatProposal, dayId: string) => Promise<void>;
 }) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // Per day, so another day is another conversation, and an answer goes to the one it was asked in.
+  const store = planStore(tripId);
+  const {
+    messages = NONE, working: busy = false, proposal = null, searched = [], error = null, unsent,
+  } = usePlan(tripId).chats[day.id] ?? {};
   const [text, setText] = useState("");
-  // The day being worked on. An answer takes a while, and another day may be open by then: it
-  // belongs to the day it was asked about, never to whichever is on screen.
-  const [working, setWorking] = useState<string | null>(null);
-  const busy = working === day.id;
-  const openDay = useRef(day.id);
-  openDay.current = day.id;
-  const [error, setError] = useState<string | null>(null);
-  const [proposal, setProposal] = useState<ChatProposal | null>(null);
-  const [searched, setSearched] = useState<string[]>([]);
-  const [applying, setApplying] = useState(false);
+  const [applying, setApplying] = useState<string | null>(null); // the day's id
   const logRef = useRef<HTMLDivElement>(null);
 
-  // Threads are per day, so switching days switches conversations rather than continuing one.
   useEffect(() => {
-    let live = true;
-    setMessages([]);
-    setProposal(null);
-    setSearched([]);
-    setError(null);
+    const thread = () => store.get().chats[day.id]?.messages;
+    const had = thread();
     // In the background: a history that can't load right now mustn't put the whole app offline.
     api.get<{ messages: ChatMessage[] }>(`/trips/${tripId}/plan/chat?day_id=${encodeURIComponent(day.id)}`, { background: true })
-      .then((r) => { if (live) setMessages(r.messages); })
+      .then((r) => { if (thread() === had) store.chat(day.id, { messages: r.messages }); }) // unless an answer came first
       .catch(() => { /* an empty thread is the normal case */ });
-    return () => { live = false; };
-  }, [tripId, day.id]);
+  }, [store, tripId, day.id]);
+
+  // A message that didn't get through goes back in the box, once.
+  useEffect(() => {
+    if (!unsent || text) return;
+    setText(unsent);
+    store.chat(day.id, { unsent: undefined });
+  }, [store, day.id, unsent, text]);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
@@ -55,46 +54,35 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
   async function send() {
     const msg = text.trim();
     if (!msg || busy) return;
-    const asked = day.id;
-    setWorking(asked);
-    setError(null);
-    setProposal(null);
+    store.chat(day.id, { working: true, proposal: null, error: null, unsent: undefined });
     setText("");
     try {
-      await planStore(tripId).save(); // it reads what's saved
-      const r = await api.add<ChatTurn>(`/trips/${tripId}/plan/chat`, { day_id: asked, message: msg }, { quiet: true });
-      if (openDay.current !== asked) return;
-      setMessages(r.messages);
-      setProposal(r.proposal);
-      setSearched(r.searched || []);
+      await store.save(); // it reads what's saved
+      const r = await api.add<ChatTurn>(`/trips/${tripId}/plan/chat`, { day_id: day.id, message: msg }, { quiet: true });
+      store.chat(day.id, { working: false, messages: r.messages, proposal: r.proposal, searched: r.searched || [] });
     } catch (e: any) {
-      if (openDay.current !== asked) return;
-      setError(e.message);
-      setText(msg);
-    } finally {
-      setWorking((cur) => (cur === asked ? null : cur));
+      store.chat(day.id, { working: false, error: e.message, unsent: msg });
     }
   }
 
   async function accept() {
     if (!proposal) return;
-    setApplying(true);
-    setError(null);
+    setApplying(day.id);
+    store.chat(day.id, { error: null });
     try {
       await onApply(proposal, day.id);
-      setProposal(null);
+      store.chat(day.id, { proposal: null });
     } catch (e: any) {
-      setError(e.message);
+      store.chat(day.id, { error: e.message });
     } finally {
-      setApplying(false);
+      setApplying(null);
     }
   }
 
   async function clearThread() {
     if (!window.confirm("Clear this day's conversation?")) return;
     await api.del(`/trips/${tripId}/plan/chat?day_id=${encodeURIComponent(day.id)}`);
-    setMessages([]);
-    setProposal(null);
+    store.chat(day.id, { messages: [], proposal: null, searched: [], error: null, unsent: undefined });
   }
 
   return (
@@ -173,10 +161,10 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
             ))}
           </ol>
           <div className="row">
-            <button className="primary btn-icon" onClick={accept} disabled={applying}>
-              <Check size={14} /> {applying ? "Applying…" : "Use this day"}
+            <button className="primary btn-icon" onClick={accept} disabled={!!applying}>
+              <Check size={14} /> {applying === day.id ? "Applying…" : "Use this day"}
             </button>
-            <button className="btn-icon" onClick={() => setProposal(null)} disabled={applying}>
+            <button className="btn-icon" onClick={() => store.chat(day.id, { proposal: null })} disabled={!!applying}>
               <Undo2 size={14} /> Keep what I have
             </button>
           </div>

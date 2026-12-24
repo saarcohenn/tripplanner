@@ -99,7 +99,7 @@ after(() => {
 test("a save made on an older version writes nothing and gets the newer one back", async () => {
   const id = await newTrip();
   const first = await call("PUT", `/trips/${id}/plan`, { plan: plan("one", "two"), base: null });
-  assert.deepEqual([first.status, first.body.revision], [200, 1]);
+  assert.deepEqual([first.status, first.body.revision, first.body.mode], [200, 1, "manual"]);
   const start = { id: first.body.id, revision: 1 };
   const mine = await call("PUT", `/trips/${id}/plan`, { plan: plan("mine", "two"), base: start });
   assert.deepEqual([mine.status, mine.body.id, mine.body.revision], [200, start.id, 2]);
@@ -107,6 +107,23 @@ test("a save made on an older version writes nothing and gets the newer one back
   assert.deepEqual([theirs.status, theirs.body.plan.revision, JSON.parse(theirs.body.plan.plan_json).days[0].summary], [409, 2, "mine"]);
   assert.equal(JSON.parse(stored(id).plan_json).days[1].summary, "two");
   assert.equal((await call("PUT", `/trips/${id}/plan`, { plan: plan("x"), base: null })).status, 409, "somebody else made the first plan");
+});
+
+test("the plan knows its last saves by name, so an app whose save got no answer can tell whether it got there", async () => {
+  const id = await newTrip();
+  const put = (save: unknown, revision: number | null) =>
+    call("PUT", `/trips/${id}/plan`, { plan: plan("x"), base: revision && { id: stored(id).id, revision }, save });
+  assert.equal((await put("first", null)).body.saves, "first");
+  assert.equal((await put("second", 1)).body.saves, "first second");
+  const refused = await put("late", 1);
+  assert.deepEqual([refused.status, refused.body.plan.saves], [409, "first second"]);
+  assert.equal((await call("GET", `/trips/${id}`)).body.plan.saves, "first second");
+  for (const odd of [undefined, "", "two words", 7, { a: 1 }, "x".repeat(41)]) {
+    assert.equal((await call("PUT", `/trips/${id}/plan`, { plan: plan("x"), save: odd })).body.saves, "first second");
+  }
+  for (let i = 0; i < 120; i++) await call("PUT", `/trips/${id}/plan`, { plan: plan("x"), save: `n${i}` });
+  const names = stored(id).saves.split(" ");
+  assert.deepEqual([names.length, names[0], names[99]], [100, "n20", "n119"]);
 });
 
 test("an app from before this, which sends no base, saves as it always did", async () => {
@@ -171,7 +188,7 @@ test("an AI answer that isn't a plan leaves the plan alone and says so", async (
 
 test("the advice knows which version of the plan it is about, and new advice is about this one", async () => {
   const id = await newTrip();
-  ai = JSON.stringify(plan("one")); // answers for the plan and for the advisor
+  ai = JSON.stringify({ ...plan("one"), overall: "Fine." }); // answers for the plan and for the advisor
   await call("POST", `/trips/${id}/generate-plan`);
   const made = await until(() => stored(id));
   assert.deepEqual([made.revision, made.advised_revision], [1, 1]);
@@ -180,6 +197,39 @@ test("the advice knows which version of the plan it is about, and new advice is 
   await call("POST", `/trips/${id}/advise`);
   await until(() => stored(id).advised_revision === 2);
   assert.equal(stored(id).revision, 2, "advice isn't an edit: nobody's save should be refused over it");
+});
+
+test("an AI answer without a review in it leaves the review alone and says so", async () => {
+  const id = await newTrip();
+  ai = JSON.stringify({ ...plan("one"), overall: "Rest after the Forum." });
+  await call("POST", `/trips/${id}/generate-plan`);
+  const was = await until(() => stored(id));
+  for (const answer of ["[]", "{}", '{"error":"I cannot review this plan"}']) {
+    ai = answer;
+    const { body: job } = await call("POST", `/trips/${id}/advise`);
+    const done: any = await until(() => db.prepare("SELECT * FROM plan_jobs WHERE id = ? AND status != 'running'").get(job.id) as any);
+    assert.deepEqual([done.status, done.error], ["error", "The AI's answer had no review in it, so nothing was changed. Try again."]);
+    assert.deepEqual(stored(id), was);
+  }
+  // With a new plan, that is a plan without a review yet.
+  ai = JSON.stringify(plan("two"));
+  await call("POST", `/trips/${id}/generate-plan`);
+  const next = await until(() => stored(id).id !== was.id && stored(id));
+  assert.deepEqual([next.advisor_json, next.advised_revision], [null, null]);
+});
+
+test("auto-replan never replaces a plan edited by hand, even one this phone hasn't heard of", async () => {
+  const id = await newTrip();
+  ai = JSON.stringify(plan("generated"));
+  const jobs = () => (db.prepare("SELECT COUNT(*) AS n FROM plan_jobs WHERE trip_id = ? AND status != 'running'").get(id) as any).n;
+  await call("POST", `/trips/${id}/generate-plan`, { auto: true });
+  await until(() => jobs() === 1);
+  await call("PUT", `/trips/${id}/plan`, { plan: plan("by hand"), mode: "manual" });
+  const asked = await call("POST", `/trips/${id}/generate-plan`, { auto: true });
+  assert.deepEqual([asked.status, asked.body, jobs(), stored(id).mode], [200, null, 1, "manual"]);
+  await call("POST", `/trips/${id}/generate-plan`); // somebody pressed Regenerate
+  await until(() => jobs() === 2);
+  assert.equal(stored(id).mode, "llm");
 });
 
 test("a day's review belongs to its trip, whatever another trip calls its days", async () => {

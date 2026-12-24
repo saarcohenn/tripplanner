@@ -7,9 +7,9 @@ import assert from "node:assert/strict";
 import { createServer } from "vite";
 
 globalThis.window = globalThis;
-globalThis.document = { visibilityState: "visible", addEventListener() {} };
-globalThis.addEventListener ??= () => {};
-AbortSignal.timeout = (ms) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }; // on the test's clock
+const on = {}; // what the page listens for
+globalThis.document = { visibilityState: "visible", addEventListener(what, fn) { on[what] = fn; } };
+globalThis.addEventListener = (what, fn) => { on[what] = fn; };
 mock.timers.enable({ apis: ["setTimeout"] });
 
 const vite = await createServer({
@@ -17,6 +17,7 @@ const vite = await createServer({
   server: { middlewareMode: true, watch: null, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true, include: [] },
 });
 const { planStore, plans } = await vite.ssrLoadModule("/src/planStore.ts");
+const { mayReplan } = await vite.ssrLoadModule("/src/plan.ts");
 const { connection } = await vite.ssrLoadModule("/src/connection.ts");
 after(() => vite.close());
 
@@ -31,18 +32,20 @@ let line; // what happens to a save on its way: line(save) returns the answer, o
 let reads;
 let asked; // how often the health check was
 let out; // the last request's signal
+let kept; // whether it may outlive the page
 const stored = () => JSON.parse(row.plan_json).days.map((d) => d.summary);
 /** The server's rule for a save (routes.ts). `versions: false` is a server from before it had any. */
-function save({ plan, base }, { versions = true } = {}) {
+function save({ plan, base, mode, save }, { versions = true } = {}) {
   puts.push(plan.days[0].summary);
   if (versions && (base?.id !== row.id || base?.revision !== row.revision)) return answer(409, { error: "changed", plan: row });
-  row = { ...row, plan_json: JSON.stringify(plan), ...(versions ? { revision: row.revision + 1 } : {}) };
+  row = { ...row, mode, plan_json: JSON.stringify(plan), ...(versions ? { revision: row.revision + 1, saves: `${row.saves ?? ""} ${save}` } : {}) };
   return answer(200, row);
 }
 const theySave = (n, patch) => { row = { ...row, revision: row.revision + 1, plan_json: JSON.stringify(change(JSON.parse(row.plan_json), n, patch)) }; };
 globalThis.fetch = async (url, init) => {
   if (String(url).endsWith("/health")) { asked++; return answer(200, { ok: true }); }
   out = init.signal;
+  kept = init.keepalive;
   const done = Promise.resolve().then(() => line(JSON.parse(init.body)));
   done.catch(() => {});
   return Promise.race([done, new Promise((_, no) => init.signal?.addEventListener("abort", () => no(new Error("timed out"))))]);
@@ -75,6 +78,26 @@ test("quick edits on a slow line: one save at a time, in order, and the last one
   assert.equal(s.view.status, "saving");
   await pass(8000);
   assert.deepEqual([puts, most, stored()[0], s.view.status, reads], [["a", "abc"], 1, "abc", "saved", 1]);
+});
+
+test("a plan edited by hand is only replaced when asked to, also with auto re-planning on", async () => {
+  const s = open({ id: 1, revision: 1, mode: "llm" });
+  assert.deepEqual([mayReplan("1", row.mode), mayReplan("0", row.mode)], [true, false]);
+  type(s, 1, "mine");
+  await pass(600);
+  assert.equal(mayReplan("1", row.mode), false);
+});
+
+test("the app is put away or closed right after a change: it goes at once, and may outlive the page", async () => {
+  for (const leave of [() => { document.visibilityState = "hidden"; on.visibilitychange(); }, () => on.pagehide()]) {
+    const s = open();
+    puts = [];
+    type(s, 1, "last words");
+    leave();
+    await settle(); // no time passes: a phone may never run the page again
+    document.visibilityState = "visible";
+    assert.deepEqual([puts, kept, stored()[0]], [["last words"], true, "last words"]);
+  }
 });
 
 test("a save made on an older version: both changes end up stored, and nobody is asked", async () => {
@@ -117,6 +140,84 @@ test("an answer lost, or cut off halfway: the same save goes again first, withou
     assert.deepEqual([...shown], ["saving", "saved"], "offline, or an error, would close the field being typed in");
     stop();
   }
+});
+
+test("a save without an answer got there or not: the server knows, so nobody is asked about their own change", async () => {
+  for (const landed of [true, false]) {
+    const s = open();
+    const lose = (body) => { if (landed) save(body); throw new TypeError("Load failed"); };
+    line = lose;
+    type(s, 1, "one");
+    await pass(700);
+    // Somebody saves on top of it, and the same words are edited on here.
+    theySave(1, { items: [{ title: "theirs" }] });
+    if (landed) theySave(1, { summary: "one, and theirs" });
+    line = (body) => save(body);
+    type(s, 2, "two");
+    await pass(3000);
+    assert.deepEqual([stored(), s.view.doc.days[0].items.length, s.view.held, s.view.status], [[landed ? "one, and theirs" : "one", "two", "Day 3"], 1, {}, "saved"]);
+  }
+});
+
+test("a change taken back while its save has no answer stays taken back", async () => {
+  const s = open();
+  line = (body) => { save(body); throw new TypeError("Load failed"); };
+  const before = s.view.doc;
+  type(s, 1, "a mistake");
+  await pass(600);
+  s.edit(before);
+  s.adopt(row); // the trip is read again meanwhile
+  line = (body) => save(body);
+  await pass(5000);
+  assert.deepEqual([said(s)[0], stored()[0], s.view.held, s.view.status], ["Day 1", "Day 1", {}, "saved"]);
+});
+
+test("a save the browser sent twice by itself: the second is refused over the first, and nobody is asked", async () => {
+  const s = open();
+  line = (body) => { save(body); type(s, 1, "one two"); line = (b) => save(b); return save(body); };
+  type(s, 1, "one");
+  await pass(3000);
+  assert.deepEqual([stored()[0], said(s)[0], s.view.held, s.view.status], ["one two", "one two", {}, "saved"]);
+});
+
+test("somebody else first, again and again: mine goes in all the same, on top of theirs", async () => {
+  const s = open();
+  let n = 0;
+  line = (body) => { if (n++ < 8) theySave(3, { summary: `theirs ${n}` }); return save(body); };
+  type(s, 1, "mine");
+  await pass(2000);
+  assert.deepEqual([stored(), s.view.status], [["mine", "Day 2", "theirs 8"], "saved"]);
+});
+
+test("a stop dragged onto a day that waits for a choice is there whichever version is picked", async () => {
+  for (const whose of ["mine", "theirs"]) {
+    const s = open();
+    const [a, b, c] = ["a", "b", "c"].map((title) => ({ title, time: "09:00" }));
+    s.edit(change(s.view.doc, 1, { items: [a] }));
+    await pass(600);
+    theySave(2, { items: [b] });
+    s.edit(change(s.view.doc, 2, { items: [c] }));
+    await pass(600);
+    assert.deepEqual(Object.keys(s.view.held), ["d2"]);
+    s.edit(change(change(s.view.doc, 1, { items: [] }), 2, { items: [c, { ...a, time: "17:00" }] }));
+    await pass(600);
+    s.choose("d2", whose);
+    await pass(600);
+    const titles = JSON.parse(row.plan_json).days.map((d) => d.items.map((it) => it.title));
+    assert.deepEqual(titles.slice(0, 2), [[], [whose === "mine" ? "c" : "b", "a"]]);
+  }
+});
+
+test("a new plan without the day that waited for a choice: my version stays, and is saved", async () => {
+  const s = open();
+  theySave(3, { summary: "theirs" });
+  type(s, 3, "mine");
+  await pass(600);
+  assert.deepEqual(s.view.held, { d3: { summary: "theirs" } });
+  row = { id: 2, revision: 1, plan_json: JSON.stringify({ days: [{ ...day(1), id: "n1" }] }) };
+  s.adopt(row);
+  await pass(600);
+  assert.deepEqual([said(s), stored(), s.view.held, s.view.status], [["Day 1", "mine"], ["Day 1", "mine"], {}, "saved"]);
 });
 
 test("a save that landed without its answer: found out, and the trip is read again", async () => {

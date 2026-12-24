@@ -415,3 +415,8 @@ export function unscheduledPlaceIds(doc: PlanDoc | null, places: Place[]): numbe
   }
   return places.filter((p) => p.status === "active" && !used.has(p.id)).map((p) => p.id);
 }
+
+/** May a plan that is out of date be made again by itself? Never one somebody has edited by hand:
+ *  that one is only replaced when asked to. */
+export const mayReplan = (autoReplan: string | null | undefined, mode: string | undefined) =>
+  autoReplan === "1" && mode !== "manual";

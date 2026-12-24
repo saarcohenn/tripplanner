@@ -34,8 +34,11 @@ export default function ChangedElsewhere({ date, other, onOpen, onChoose }: {
             {other.items.map((it, i) => (
               <li key={i}>
                 <span className="time">{it.time}</span>
-                <span className="grow" dir="auto">{it.title}</span>
-                <span className="hint nowrap">{it.duration_min ? `${it.duration_min}m` : ""}</span>
+                <span className="grow" dir="auto">
+                  {it.title}
+                  {(it.details || it.tip) && <span className="hint"> · {[it.details, it.tip].filter(Boolean).join(" · ")}</span>}
+                </span>
+                <span className="hint nowrap">{it.kind}{it.duration_min ? ` · ${it.duration_min}m` : ""}</span>
               </li>
             ))}
           </ol>

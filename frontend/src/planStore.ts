@@ -6,11 +6,22 @@ import { useSyncExternalStore } from "react";
 import { api } from "./api";
 import { connection, OfflineError, probeServer, readOnly } from "./connection";
 import { ensureDayIds } from "./plan";
-import { mergePlans, same, withHeld, type Held, type InHand } from "./planMerge";
-import type { PlanDoc, PlanRow } from "./types";
+import { heldAfter, mergePlans, same, withHeld, type Held, type InHand } from "./planMerge";
+import type { ChatMessage, ChatProposal, PlanDoc, PlanRow } from "./types";
 
 /** Which version of a plan something is about. `revision` is missing on a copy an older release kept. */
 export type PlanMark = { id: number; revision?: number };
+
+/** A day's chat (DayChat): the thread, and how the last question went. */
+export type DayTalk = {
+  messages?: ChatMessage[];
+  working?: boolean;
+  proposal?: ChatProposal | null;
+  searched?: string[];
+  error?: string | null;
+  /** A message that didn't get through, to go back in the box. */
+  unsent?: string;
+};
 
 export type PlanView = {
   /** The plan as it's on screen, edits not saved yet included. null: there is none. */
@@ -20,6 +31,8 @@ export type PlanView = {
   error: { message: string; /** saves by itself when the connection is back */ offline: boolean; /** never will */ refused: boolean } | null;
   /** Days somebody else changed too, in the same part: their version of it, until the person picks. */
   held: Held;
+  /** By day. Here because an answer takes a while: another day may be open by then, or another page. */
+  chats: Record<string, DayTalk>;
 };
 
 /** Typing stops this long before a save goes out. */
@@ -52,12 +65,13 @@ function parse(row: PlanRow | null): PlanDoc | null {
 let reread: (tripId: number, saved: boolean) => Promise<unknown> = async () => {};
 
 class PlanStore {
-  view: PlanView = { doc: null, status: "idle", error: null, held: {} };
+  view: PlanView = { doc: null, status: "idle", error: null, held: {}, chats: {} };
   private listeners = new Set<() => void>();
   /** The plan as the server last said it was, which edits are made on. null: not read yet. */
   private base: { mark: PlanMark | null; doc: PlanDoc | null } | null = null;
-  /** A save that got no answer: it may be on the server. It goes out again, as it was, first. */
-  private sent: PlanDoc | null = null;
+  /** A save that got no answer: it may be on the server, which knows it by its name. It goes out
+   *  again, as it was, first. */
+  private sent: { plan: PlanDoc; save: string } | null = null;
   private timer = 0;
   private retry = 0;
   /** Saves in a row that went out and didn't get through. */
@@ -103,6 +117,9 @@ class PlanStore {
     }
     if (this.base && older(row, this.base.mark)) return;
     this.take(row);
+    // An open choice goes with its day when a new plan lacks that day. My version of it stays, and is
+    // saved: it was on this screen only, under the word "saved".
+    if (this.view.status !== "error" && !this.timer && this.unsaved()) return void this.save();
     this.follow();
   }
 
@@ -110,15 +127,18 @@ class PlanStore {
   private take(row: PlanRow | null) {
     const theirs = parse(row);
     const { doc, held } = this.view;
-    const was = this.base;
-    const { sent } = this;
+    let was = this.base;
     this.base = { mark: mark(row), doc: theirs };
-    // Only a newer version says whether the save without an answer got there.
-    if (older(was?.mark ?? null, this.base.mark)) this.sent = null;
+    // Only a newer version says whether the save without an answer got there. If it did, what is
+    // edited here since was made on that, and so was what somebody else saved.
+    if (older(was?.mark ?? null, this.base.mark)) {
+      if (this.sent && row?.saves?.split(" ").includes(this.sent.save)) was = { mark: null, doc: this.sent.plan };
+      this.sent = null;
+    }
     if (was && same(was.doc, theirs)) return; // nothing new in it: what's on screen isn't touched
     if (!was || !doc || same(doc, was.doc)) this.set({ doc: same(doc, theirs) ? doc : theirs, held: {} });
     // With the plan gone, the edits not saved yet are all there is of it: they stay.
-    else if (theirs) this.set(mergePlans(was.doc, doc, theirs, { held, sent, inHand: this.inHand }));
+    else if (theirs) this.set(mergePlans(was.doc, doc, theirs, { held, inHand: this.inHand }));
   }
 
   /** The server says which version it has: on connecting, and after every save by anyone. */
@@ -153,7 +173,8 @@ class PlanStore {
   // ---------- edits ----------
 
   edit(doc: PlanDoc) {
-    this.set({ doc, status: "saving", error: null });
+    const { doc: was, held } = this.view;
+    this.set({ doc, held: was ? heldAfter(held, was, doc) : held, status: "saving", error: null });
     window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => { void this.save(); }, QUIET_MS);
   }
@@ -176,6 +197,11 @@ class PlanStore {
     if (!doc || !theirs) return;
     this.set({ doc: whose === "theirs" ? withHeld(doc, { [dayId]: theirs }) : doc, held: rest });
     void this.save();
+  }
+
+  chat(dayId: string, now: DayTalk) {
+    const { chats } = this.view;
+    this.set({ chats: { ...chats, [dayId]: { ...chats[dayId], ...now } } });
   }
 
   /** Back to the plan as it's saved, for someone who can no longer change it. */
@@ -212,17 +238,17 @@ class PlanStore {
   /** One request at a time: two on the road at once could land in the wrong order. */
   private async send() {
     let news = false; // the plan App last read is no longer the saved one
-    let refusals = 0;
+    let stuck = 0;
     while (this.again && !this.closed) {
       this.again = false;
       const { doc, held } = this.view;
       if (!this.base || !doc || !this.unsaved()) break;
-      const plan = this.sent ?? withHeld(doc, held);
+      const now = this.sent ?? { plan: withHeld(doc, held), save: Math.random().toString(36).slice(2, 10) };
       this.set({ status: "saving", error: null });
       const out = (this.out = new AbortController());
       const giveUp = window.setTimeout(() => out.abort(), Math.min(this.lost + 1, 4) * GIVE_UP_MS);
       try {
-        const row = await api.put<PlanRow>(`/trips/${this.tripId}/plan`, { plan, mode: "manual", base: this.base.mark },
+        const row = await api.put<PlanRow>(`/trips/${this.tripId}/plan`, { ...now, mode: "manual", base: this.base.mark },
           // "background": one lost save doesn't put the app offline, which would close the field being
           // typed in.
           { background: true, keepalive: true, signal: out.signal });
@@ -232,21 +258,26 @@ class PlanStore {
         news = true;
         this.lost = 0;
         // What was sent is what's there now, plus anything the server filled in.
-        this.base = { mark: this.base.mark, doc: plan };
+        this.base = { mark: this.base.mark, doc: now.plan };
         this.take(row);
       } catch (e) {
         if (this.closed) return;
         const { status, body } = e as { status?: number; body?: { plan?: PlanRow | null } };
-        if (status === 409 && body?.plan !== undefined && ++refusals < 5) {
+        // Somebody else was first, however often: theirs comes in, and mine goes again on top of it.
+        // Turned down with nothing newer to show for it, only a few times.
+        if (status === 409 && body?.plan !== undefined && (older(this.base?.mark ?? null, mark(body.plan)) || ++stuck < 5)) {
           news = true;
           this.lost = 0;
+          // The one that is there may be this very save: a browser sends one again by itself when the
+          // connection breaks, and only the second answer gets here.
+          this.sent = now;
           this.take(body.plan);
           this.sent = null;
           this.again = true;
           continue;
         }
         if (e instanceof OfflineError) {
-          if (e.sent) this.sent = plan;
+          if (e.sent) this.sent = now;
           // Often only this one was lost. While TripPlanner answers, it goes again without a word,
           // twice; if it doesn't, this is what tells the app that it's offline.
           const up = await probeServer();

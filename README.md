@@ -139,8 +139,10 @@ TripPlanner can't be reached it deletes nothing.
 
 1. **Collect** — add legs, then places (map pin, search, or import). Trip dot is grey.
 2. **Plan** — one click generates the daily guide + advisor review. Trip dot turns **green**.
-3. **Guard** — adding a place to a planned trip asks for confirmation first; any change
-   marks the plan outdated, and with *Auto-replan* on it regenerates itself seconds later, unless it was edited by hand.
+3. **Guard** — adding a place to a planned trip asks for confirmation first. A change to the
+   trip, its cities or its places, or to a booking's kind, title, dates or notes, marks the plan
+   outdated (a price, a link or a to-do doesn't), and with *Auto-replan* on it regenerates
+   itself seconds later, unless it was edited by hand.
 
 ### Use it from your AI agent
 

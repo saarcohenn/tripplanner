@@ -2,7 +2,7 @@
 // Two people's changes to one plan, put together. Plain functions, so there is no browser here.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mergePlans, same, withHeld } from "../src/planMerge.ts";
+import { heldAfter, mergePlans, same, withHeld } from "../src/planMerge.ts";
 import { moveDayToDate } from "../src/plan.ts";
 
 const date = (n) => `2026-12-${String(n).padStart(2, "0")}`;
@@ -18,6 +18,21 @@ const get = (p, id) => p.days.find((d) => d.id === id);
 const ids = (p) => p.days.map((d) => d.id);
 const stops = (d) => d.items.map((it) => it.title);
 const copy = (x) => JSON.parse(JSON.stringify(x));
+/** A stop dragged onto another day, as the Plan page does it: to the end, at a time that fits there. */
+const drag = (p, title, to) => {
+  const it = p.days.flatMap((d) => d.items).find((x) => x.title === title);
+  return { ...p, days: p.days.map((d) => ({ ...d, items: [...d.items.filter((x) => x !== it), ...(d.id === to ? [{ ...it, time: "17:00" }] : [])] })) };
+};
+
+test("both filled in the same added day: whatever differs is asked about, its wake-up time too", () => {
+  const checkIn = stop("Check in", { pinned: true });
+  const base = plan(1);
+  const mine = add(base, blank("m2", 2, { summary: "Temples", wake_time: "06:10", items: [checkIn, stop("Fushimi")] }));
+  const { doc, held } = mergePlans(base, mine, add(base, blank("t2", 2, { summary: "Sleep in", items: [checkIn] })));
+  const day2 = get(doc, "t2");
+  assert.deepEqual([day2.summary, day2.wake_time, stops(day2)], ["Temples", "06:10", ["Check in", "Fushimi"]]);
+  assert.deepEqual(held, { t2: { summary: "Sleep in", wake_time: "08:00" } });
+});
 
 test("same: key order and missing or null don't count, values do", () => {
   assert.ok(same({ a: 1, b: [1, { c: null }] }, { b: [1, {}], a: 1 }));
@@ -144,16 +159,35 @@ test("no plan when I started laying one out, and there is one now: that one", ()
   assert.deepEqual(mergePlans(null, mine, plan(1, 2)), { doc: plan(1, 2), held: {} });
 });
 
-test("a save whose answer was lost, then more edits: never a conflict with myself", () => {
+test("a stop dragged to a day the other one changed, or out of it: whichever version is picked, it's on one day", () => {
   const base = plan(1, 2, 3);
-  const sent = change(base, "d1", { items: [stop("one")] });
-  const mine = change(base, "d1", { items: [stop("one"), stop("two")] });
-  let r = mergePlans(base, mine, copy(sent), { sent });
-  assert.deepEqual([stops(get(r.doc, "d1")), r.held], [["one", "two"], {}]);
-  r = mergePlans(base, mine, change(copy(sent), "d3", { summary: "theirs" }), { sent }); // somebody saved on top of it
-  assert.deepEqual([stops(get(r.doc, "d1")), get(r.doc, "d3").summary, r.held], [["one", "two"], "theirs", {}]);
-  r = mergePlans(base, mine, change(base, "d1", { items: [stop("theirs")] }), { sent }); // it never got there
-  assert.deepEqual(stops(r.held.d1), ["theirs"]);
+  const [moved, worked] = [drag(base, "a1", "d2"), (id) => change(base, id, { items: [...get(base, id).items, stop("lunch")] })];
+  for (const [mine, theirs, id, versions] of [
+    [moved, worked("d2"), "d2", [["a2", "b2", "a1"], ["a2", "b2", "lunch", "a1"]]],
+    [worked("d2"), moved, "d2", [["a2", "b2", "lunch", "a1"], ["a2", "b2", "a1"]]],
+    [moved, worked("d1"), "d1", [["b1"], ["b1", "lunch"]]],
+    [worked("d1"), moved, "d1", [["b1", "lunch"], ["b1"]]],
+  ]) {
+    const r = mergePlans(base, mine, theirs);
+    assert.deepEqual([stops(get(r.doc, id)), stops(r.held[id])], versions);
+    for (const p of [r.doc, withHeld(r.doc, r.held)]) assert.equal(p.days.flatMap(stops).filter((t) => t === "a1").length, 1);
+  }
+  // Both moved it, to different days: it's on both, and nobody's list is missing it.
+  const twice = mergePlans(base, moved, drag(base, "a1", "d3"));
+  assert.deepEqual([stops(get(twice.doc, "d1")), stops(get(twice.doc, "d2")), stops(get(twice.doc, "d3")), twice.held], [["b1"], ["a2", "b2", "a1"], ["a3", "b3", "a1"], {}]);
+  // The move is all there was between us: nothing to ask.
+  const same2 = change(base, "d2", { items: [...get(base, "d2").items].reverse() });
+  assert.deepEqual(mergePlans(base, drag(same2, "a1", "d2"), same2).held, {});
+});
+
+test("a stop dragged onto a day that waits for a choice, or away from it: moved in the other version too", () => {
+  const base = plan(1, 2);
+  const { doc, held } = mergePlans(base, change(base, "d2", { items: [stop("mine"), stop("both")] }), change(base, "d2", { items: [stop("both"), stop("theirs")] }));
+  const there = drag(doc, "a1", "d2");
+  const now = heldAfter(held, doc, there);
+  assert.deepEqual([stops(get(there, "d2")), stops(now.d2)], [["mine", "both", "a1"], ["both", "theirs", "a1"]]);
+  const back = drag(there, "both", "d1");
+  assert.deepEqual(stops(heldAfter(now, there, back).d2), ["theirs", "a1"]);
 });
 
 test("the part the cursor is in isn't swapped without asking, the rest of the day is", () => {
@@ -163,6 +197,9 @@ test("the part the cursor is in isn't swapped without asking, the rest of the da
   assert.deepEqual([stops(get(r.doc, "d1")), stops(r.held.d1)], [["a1", "b1"], ["theirs"]]);
   r = mergePlans(base, base, theirs, { inHand: { dayId: "d1", part: "summary" } });
   assert.deepEqual([stops(get(r.doc, "d1")), r.held], [["theirs"], {}]);
+  // Not even a stop they moved to another day: the next letter would land in the one below it.
+  r = mergePlans(base, base, drag(base, "a1", "d2"), { inHand: { dayId: "d1", part: "items" } });
+  assert.deepEqual([stops(get(r.doc, "d1")), stops(r.held.d1)], [["a1", "b1"], ["b1"]]);
 });
 
 // ---------- random edits, always the same ones ----------
@@ -181,7 +218,9 @@ function edit(p, who) {
       () => { d.wake_time = ["06:00", "07:00", "09:00"][rnd(3)]; },
       () => { next = moveDayToDate(next, d.id, date(1 + rnd(8))); },
       () => { for (let n = 1; n <= 8; n++) if (!next.days.some((x) => x.date === date(n))) next = add(next, blank(`${who}${++made}`, n)); },
-    ][rnd(6)]();
+      () => { if (d.items.length) next = drag(next, d.items[rnd(d.items.length)].title, next.days[rnd(next.days.length)].id); },
+      () => { if (d.items.length) next = drag(next, d.items[rnd(d.items.length)].title, next.days[rnd(next.days.length)].id); },
+    ][rnd(8)]();
   }
   return next;
 }
@@ -196,6 +235,15 @@ test("whatever two people do, what either of them wrote is on screen or saved, a
     const news = (p) => written(p).filter((t) => !written(base).includes(t));
     assert.deepEqual(news(mine).filter((t) => !written(r.doc).includes(t)), [], `mine lost (${i})`);
     assert.deepEqual(news(theirs).filter((t) => !written(saved).includes(t)), [], `theirs lost (${i})`);
+    // What neither of them removed is on some day whichever version is picked, also after another drag.
+    const dragged = r.doc.days.find((d) => d.items.length);
+    const after = dragged ? drag(r.doc, dragged.items[0].title, r.doc.days[rnd(r.doc.days.length)].id) : r.doc;
+    for (const [doc, held] of [[r.doc, r.held], [after, heldAfter(r.held, r.doc, after)]]) {
+      for (const p of [doc, withHeld(doc, held)]) {
+        const gone = base.days.flatMap(stops).filter((t) => [mine, theirs].every((x) => x.days.flatMap(stops).includes(t)) && !p.days.flatMap(stops).includes(t));
+        assert.deepEqual(gone, [], `a stop on no day (${i})`);
+      }
+    }
     assert.equal(new Set(ids(r.doc)).size, r.doc.days.length, `an id twice (${i})`);
     assert.deepEqual(r.doc.days.map((d) => d.date), r.doc.days.map((d) => d.date).sort(), `out of order (${i})`);
     // The other app reads what was saved and has nothing to add, so the two don't save in turns forever.

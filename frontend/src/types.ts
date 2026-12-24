@@ -202,6 +202,8 @@ export type PlanRow = {
   edited_at: string | null;
   /** One higher on every save. Missing on a copy kept for the road by an older release. */
   revision?: number;
+  /** What the app called the last saves in it, with a space between them. */
+  saves?: string;
   /** The revision the advisor's notes are about. null: written before this was kept track of. */
   advised_revision?: number | null;
 };

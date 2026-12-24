@@ -191,6 +191,7 @@ export default function PlanTab({
   // "there's more this way" instead of as a chip that got clipped.
   const stripRef = useRef<HTMLDivElement>(null);
   const choicesRef = useRef<HTMLDivElement>(null);
+  const chosenAt = useRef(0);
   const strip = days.map((d) => d.id).join();
   const [edges, setEdges] = useState({ left: false, right: false });
   const updateEdges = useCallback(() => {
@@ -715,7 +716,12 @@ export default function PlanTab({
           {doc.days.filter((d) => held[d.id]).map((d) => (
             <ChangedElsewhere key={d.id} date={d.date} other={held[d.id]}
               onOpen={d.id === activeId ? undefined : () => setActiveId(d.id)}
-              onChoose={(whose) => store.choose(d.id, whose)} />
+              onChoose={(whose) => {
+                // The next day's notice moves up under the finger: a double tap mustn't answer that one too.
+                if (Date.now() - chosenAt.current < 700) return;
+                chosenAt.current = Date.now();
+                store.choose(d.id, whose);
+              }} />
           ))}
         </div>
         {doc.notes && <p className="hint" dir="auto">{doc.notes}</p>}
