@@ -252,9 +252,6 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
           if (!live) return;
           setNameHits(rows.map((row) => ({ name: row.display_name.split(",")[0], address: row.display_name, lat: parseFloat(row.lat), lng: parseFloat(row.lon) })));
         }
-        // And only with the cursor still in the field: with the "already planned" dialog up, the
-        // list opened underneath it.
-        setShowNameHits(!!addNameWrapRef.current?.contains(document.activeElement));
         setNameHitIdx(-1);
       } catch {
         if (live) setNameHits([]);
@@ -304,6 +301,7 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
 
   async function addPlace() {
     if (!form.name) return;
+    setShowNameHits(false); // what is found meanwhile would open under the dialog
     if (trip.stage === "planned") {
       setGateOpen(true);
       return;
@@ -546,7 +544,7 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
               dir="auto" placeholder={gmapsKey ? "Search Google Maps (English)…" : "Search OpenStreetMap, or type a name…"}
               value={form.name}
               onChange={(e) => { setForm({ ...form, name: e.target.value }); setPicked(null); setShowNameHits(true); }}
-              onFocus={() => nameHits.length > 0 && setShowNameHits(true)}
+              onFocus={() => setShowNameHits(true)}
               onKeyDown={(e) => {
                 if (!showNameHits || nameHits.length === 0) return;
                 if (e.key === "ArrowDown") { e.preventDefault(); setNameHitIdx((i) => Math.min(i + 1, nameHits.length - 1)); }

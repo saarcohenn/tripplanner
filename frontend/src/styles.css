@@ -734,7 +734,8 @@ fieldset.ro-lock:disabled :is(input, select, textarea, .drp-field, .time-field) 
 }
 /* A time field's input is a transparent filler over its wrapper's border (see TimeField.tsx). */
 fieldset.ro-lock:disabled .time-field input { background: none; }
-fieldset.ro-lock:disabled :is(button:not(.drp-field), .drp-clear, .drp-placeholder) { display: none; }
+fieldset.ro-lock:disabled :is(button:not(.drp-field), .drp-clear) { display: none; }
+fieldset.ro-lock:disabled .drp-placeholder { visibility: hidden; } /* its line keeps the field's height */
 fieldset.ro-lock:disabled ::placeholder { color: transparent; -webkit-text-fill-color: transparent; }
 fieldset.ro-lock:disabled .time-field.empty::after { content: none; }
 /* Reordering legs is an edit too. Hidden in place, so the leg names don't move. */
@@ -786,6 +787,7 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
   box-shadow: var(--shadow); padding: 12px;
 }
 .add-row input:first-child { flex: 1; min-width: 180px; }
+.add-row > select { min-width: 0; } /* a long city name would run out of the card */
 /* .add-row input:first-child (above) is a descendant selector meant for flat add-rows
    (bare inputs as direct children) — inside .leg-add-row's nested label/grid structure,
    each of City and Country is *also* the first child of its own <label>, so both match
@@ -1492,6 +1494,8 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
 .chat-via { flex: 0 0 auto; font-size: 10px; color: var(--muted); font-style: italic; }
 .chat-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 13px; }
 .chat-items li { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; }
+/* A pasted link is one long word: it pushed the whole page sideways. */
+.chat-items .grow, .alert p, .item > .grow, .day-card > .hint { overflow-wrap: anywhere; }
 .chat-items .time { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 42px; font-weight: 600; font-size: 12px; }
 .chat-badge {
   margin-left: 6px; font-size: 10px; font-weight: 700; text-transform: uppercase;
@@ -1686,7 +1690,7 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
 .pcard-controls select, .pcard-controls input { font-size: 12px; padding: 5px 7px; }
 /* The city decides which days a place can be scheduled in, so it leads on its own row rather
    than sharing one with the category. Untagged is stated, not left as a blank-looking select. */
-.pcard-city { flex: 0 0 100%; font-weight: 600; }
+.pcard-city { flex: 0 0 100%; min-width: 0; font-weight: 600; }
 .pcard-city.unset { border-style: dashed; border-color: var(--warn); color: var(--warn); font-weight: 500; }
 .group-head { align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .group-head h3 { margin: 16px 0 8px; }
@@ -2233,7 +2237,7 @@ details summary { cursor: pointer; margin: 8px 0 4px; }
 svg.lucide { flex: 0 0 auto; vertical-align: -0.15em; }
 /* Buttons and inline text that mix an icon with a label need the two baseline-aligned. */
 .btn-icon, .icon-line { display: inline-flex; align-items: center; gap: 6px; }
-.banner.icon-line, p.icon-line, h2.icon-line { display: flex; }
+.banner.icon-line, p.icon-line, h2.icon-line, .alarm-reason.icon-line, .item-tip.icon-line { display: flex; }
 /* The sidebar's brand is hidden on phones (the drawer carries it instead). This block sits
    after the mobile media query, so scope the flex to desktop or it would override that
    display:none and push the top bar wider than the viewport. */

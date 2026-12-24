@@ -68,7 +68,7 @@ function RoomCard({ room, currentUser, trips, reloadTrips }: {
         if (!target) return;
         await api.add(`/rooms/${room.id}/invite`, { identifier: target, role: inviteRole });
       }
-      setIdentifier("");
+      setIdentifier((now) => (now === identifier ? "" : now)); // not the next one, begun meanwhile
       setHits([]);
       setShowHits(false);
       reload();
@@ -201,7 +201,7 @@ export default function RoomsTab({ currentUser }: { currentUser: User }) {
     setCreating(true);
     try {
       await api.add("/rooms", { name: newName.trim() });
-      setNewName("");
+      setNewName((now) => (now === newName ? "" : now));
       await reload();
     } finally {
       setCreating(false);

@@ -216,7 +216,8 @@ export default function TripMap({
       photo_ref: pending.photo_ref || "",
       leg_id: pendingLeg === "" ? guessLeg(pending.lat, pending.lng) : pendingLeg,
     });
-    setPending((p) => (p === pending ? null : p)); // not a pin dropped while this one was saved
+    // Not a pin dropped while this one was saved. This one, given another name meanwhile, is saved as it was.
+    setPending((p) => (p?.lat === pending.lat && p.lng === pending.lng ? null : p));
     setResults([]);
     setQuery("");
     await refresh();

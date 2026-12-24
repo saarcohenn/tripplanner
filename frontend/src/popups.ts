@@ -55,9 +55,20 @@ export function useDialog<T extends HTMLElement>(open: boolean, onClose: () => v
       e.preventDefault();
       stops[e.shiftKey ? stops.length - 1 : 0]?.focus();
     }
+    // The button that had the focus can go away under it (the AI is reading, a trip was deleted). The
+    // page has it then, and this box no longer hears the key.
+    const mine = layers[layers.length - 1]; // from useEscape above
+    function onLost(e: KeyboardEvent) {
+      if (e.key !== "Tab" || layers[layers.length - 1] !== mine) return;
+      if (document.activeElement && document.activeElement !== document.body) return;
+      e.preventDefault();
+      el!.focus({ preventScroll: true });
+    }
     el.addEventListener("keydown", onTab);
+    document.addEventListener("keydown", onLost);
     return () => {
       el.removeEventListener("keydown", onTab);
+      document.removeEventListener("keydown", onLost);
       const now = document.activeElement;
       if (!now || now === document.body || el.contains(now)) before?.focus({ preventScroll: true });
     };
