@@ -23,12 +23,14 @@ export type Connection = {
   nudge: number;
   /** Bumped when a change was sent and no answer came back: it may or may not have been saved. */
   unsure: number;
+  /** Bumped when something added again after no answer turned out to be there since the first time. */
+  addedBefore: number;
 };
 
 /** What a read from the copy shows, for the age the notice states (ReadOpts.shows in api.ts). */
 export type Shown = "trip" | "list";
 
-let state: Connection = { offline: false, copyFrom: null, nudge: 0, unsure: 0 };
+let state: Connection = { offline: false, copyFrom: null, nudge: 0, unsure: 0, addedBefore: 0 };
 // When the copies of what's on screen were saved. Who is signed in, the app's start-up check and a
 // day's or place's read come from the copy too, but they aren't what the notice dates: the oldest
 // of everything read used to make a trip saved just now say "saved 3 days ago" after a look at an
@@ -71,6 +73,8 @@ export const connection = {
   blocked() { set({ nudge: state.nudge + 1 }); },
   /** A change went out and no answer came back: the notice says to check, not that nothing changed. */
   unsure() { set({ unsure: state.unsure + 1 }); },
+  /** Something added again was there since the first time (add in api.ts): nothing was added now. */
+  addedBefore() { set({ addedBefore: state.addedBefore + 1 }); },
 };
 
 export function useConnection(): Connection {
@@ -84,13 +88,13 @@ export function readOnly(c: Connection = state): boolean {
 
 /**
  * Thrown by api.ts when a request couldn't reach TripPlanner. The message is the one people see.
- * `sent`: a change that went out with no answer back, which the server may still have saved (a
- * reply lost on one bar), as against one refused before sending because the app knew it was
- * offline. Only the second is "nothing changed".
+ * `sent`: true for a change that went out with no answer back, which the server may still have
+ * saved (a reply lost on one bar); false for one refused before sending because the app knew it was
+ * offline, the only one of which "nothing changed" is true; not set for a read.
  */
 export class OfflineError extends Error {
   readonly offline = true;
-  constructor(message: string, readonly sent = false) {
+  constructor(message: string, readonly sent?: boolean) {
     super(message);
     this.name = "OfflineError";
   }

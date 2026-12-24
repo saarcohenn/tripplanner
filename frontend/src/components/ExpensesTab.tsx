@@ -12,6 +12,7 @@ import { DatePicker } from "./DateRangePicker";
 import DonutChart, { type Slice } from "./DonutChart";
 import RankedBars from "./RankedBars";
 import { fmtMoney } from "../currencies";
+import { emptied } from "../forms";
 import { approxNote, convert, fxDate, HomeTotal, notCounted, rowHint, uncountedNote, useRateBook } from "../fx";
 import { fmtDayLabel, tripDates } from "../plan";
 
@@ -145,13 +146,13 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
 
   async function add() {
     if (!form.title || form.amount === "") return;
-    await api.post(`/trips/${trip.id}/expenses`, {
+    await api.add(`/trips/${trip.id}/expenses`, {
       ...form,
       amount: Number(form.amount),
       leg_id: form.leg_id === "" ? null : form.leg_id,
       date: form.date || null,
     });
-    setForm({ ...form, title: "", amount: "", notes: "" });
+    setForm((f) => emptied(f, form, ["title", "amount", "notes"]));
     await refresh();
   }
 

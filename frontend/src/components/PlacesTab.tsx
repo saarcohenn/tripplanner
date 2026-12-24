@@ -4,6 +4,7 @@ import {
   Upload, X,
 } from "lucide-react";
 import { api, gmapsLink } from "../api";
+import { emptied } from "../forms";
 import type { Place, TripDetail } from "../types";
 import ConfirmPlanDialog, { PlanGateChoice } from "./ConfirmPlanDialog";
 import FilterIcon from "./FilterIcon";
@@ -140,7 +141,7 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
     setImporting(true);
     try {
       const items = importItems.filter((_, i) => importSelected.has(i));
-      await api.post(`/trips/${trip.id}/places/import`, {
+      await api.add(`/trips/${trip.id}/places/import`, {
         items, category: importCategory,
         leg_id: importLeg === "auto" ? "auto" : importLeg === "" ? null : Number(importLeg),
       });
@@ -282,7 +283,7 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
   }, [trip.id, gmapsKey, places]);
 
   async function doAdd() {
-    await api.post(`/trips/${trip.id}/places`, {
+    await api.add(`/trips/${trip.id}/places`, {
       ...form,
       leg_id: form.leg_id === "" ? null : form.leg_id,
       lat: picked?.lat ?? null,
@@ -290,8 +291,8 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
       google_place_id: picked?.google_place_id || "",
       photo_ref: picked?.photo_ref || "",
     });
-    setForm({ ...form, name: "", notes: "" });
-    setPicked(null);
+    setForm((f) => emptied(f, form, ["name", "notes"]));
+    setPicked((p) => (p === picked ? null : p));
     autoFetchedTrip.current = null; // let the new place pick up a photo
     await refresh();
   }

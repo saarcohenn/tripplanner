@@ -108,7 +108,7 @@ export default function TripImportPanel({ tripId, llmReady, placeholder, onAppli
     setApplying(true);
     setError(null);
     try {
-      const r = await api.post<{ added: Record<string, number> }>(`/trips/${tripId}/import/apply`, {
+      const r = await api.add<{ added: Record<string, number> }>(`/trips/${tripId}/import/apply`, {
         trip: picked.trip ? proposal.trip : {},
         notes: picked.notes ? proposal.notes : "",
         legs: proposal.legs.filter((_, i) => picked.legs.has(i)),

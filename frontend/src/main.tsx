@@ -23,12 +23,13 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
 // Most save handlers don't catch their own errors. Offline, that used to be a tap that silently
 // did nothing; now a change that couldn't reach the server makes the offline notice say so: that
 // nothing changed when it was never sent, or to check once back online when it went out and no
-// answer came back (the server may have saved it, so trying again could save it twice).
+// answer came back (the server may have saved it; trying again doesn't add it twice, see add in
+// api.ts). A read that failed, say the trip re-read after a save that worked, changed nothing.
 window.addEventListener("unhandledrejection", (e) => {
   if (e.reason instanceof OfflineError) {
     e.preventDefault();
     if (e.reason.sent) connection.unsure();
-    else connection.blocked();
+    else if (e.reason.sent === false) connection.blocked();
   }
 });
 

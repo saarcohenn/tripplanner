@@ -535,7 +535,7 @@ export default function App() {
     if (readOnly(connection.get())) return connection.blocked();
     const name = window.prompt("Trip name?");
     if (!name) return;
-    const t = await api.post<Trip>("/trips", { name });
+    const t = await api.add<Trip>("/trips", { name });
     await loadTrips();
     setSelectedId(t.id);
     setTab("Overview");

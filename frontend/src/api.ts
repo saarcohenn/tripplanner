@@ -22,8 +22,16 @@ export type ReadOpts = {
   abandoned?: () => boolean;
 };
 
-/** A read's data, and when it was saved if it came from the copy kept for the road (else null). */
-export type Read<T> = { data: T; savedAt: number | null };
+/**
+ * An answer's data, and when it was saved if it came from the copy kept for the road (else null).
+ * `replayed`: the server had already done this under the same key (see add).
+ */
+export type Read<T> = { data: T; savedAt: number | null; replayed?: boolean };
+/** What `add` sends along: the key it goes by, and a way to give up on one attempt. */
+type SendOpts = ReadOpts & { key?: string; signal?: AbortSignal };
+
+/** A change that went out and got no answer. */
+const UNSURE = "No answer from TripPlanner, so this change may not have been saved. Check it once you're back online.";
 
 const unauthorized = new Set<() => void>();
 /** Called when the server says the session is gone (a 401): App shows the login screen. */
@@ -32,20 +40,20 @@ export function onUnauthorized(fn: () => void): () => void {
   return () => { unauthorized.delete(fn); };
 }
 
-async function http<T>(method: string, url: string, body?: unknown, opts: ReadOpts = {}): Promise<Read<T>> {
+async function http<T>(method: string, url: string, body?: unknown, opts: SendOpts = {}): Promise<Read<T>> {
   // A change is refused before anything is sent when the app knows it can't get through: the phone
   // says it has no network, or TripPlanner wasn't answering and still isn't (asked again first,
   // since the connection may be back). Only then is "nothing changed" true. A change sent with no
   // answer back may have been saved all the same (a reply lost on one bar), so it says to check.
   if (method !== "GET" && (navigator.onLine === false || (connection.get().offline && !(await probeServer())))) {
     connection.unreachable();
-    throw new OfflineError("You're offline, so nothing was changed. Try again when you have signal.");
+    throw new OfflineError("You're offline, so nothing was changed. Try again when you have signal.", false);
   }
   const unreachable = () => {
     if (!opts.background && !opts.abandoned?.()) connection.unreachable();
     return method === "GET"
       ? new OfflineError("You're offline, and this isn't saved on this phone yet.")
-      : new OfflineError("No answer from TripPlanner, so this change may not have been saved. Check it once you're back online.", true);
+      : new OfflineError(UNSURE, true);
   };
   let res: Response;
   try {
@@ -54,8 +62,10 @@ async function http<T>(method: string, url: string, body?: unknown, opts: ReadOp
       headers: {
         ...(body ? { "content-type": "application/json" } : {}),
         ...(opts.boot ? { "x-tp-boot": "1" } : {}),
+        ...(opts.key ? { "Idempotency-Key": opts.key } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
+      signal: opts.signal,
     });
   } catch {
     // fetch rejects only when no answer came back at all ("Load failed" on iOS).
@@ -83,19 +93,93 @@ async function http<T>(method: string, url: string, body?: unknown, opts: ReadOp
     await clearOfflineCopy();
     unauthorized.forEach((fn) => fn());
   }
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch((e) => {
+    if (e instanceof SyntaxError) return {};
+    // The connection died half-way through the answer, which is no answer: taken for an empty one,
+    // it crashed the page that had asked for the trip.
+    throw unreachable();
+  });
   // With its status, so a caller can tell a trip that is gone (403/404) from any other error.
   if (!res.ok) throw Object.assign(new Error((data as any).error || `${method} ${url} failed (${res.status})`), { status: res.status });
-  return { data: data as T, savedAt };
+  return { data: data as T, savedAt, replayed: res.headers.has("idempotency-replayed") };
+}
+
+/**
+ * Something being added (`answer`), or whose adding got no answer: the key it goes by, when it was
+ * last sent, and a way to give up on that attempt. In memory only.
+ */
+type Adding = { key: string; at: number; unsure?: boolean; answer?: Promise<Read<any>>; stop?: AbortController };
+/** By address and contents: the same thing sent again is the same adding. */
+const adding = new Map<string, Adding>();
+/** `quiet`: no notice when a repeat turns out to be there already, for what nobody meant to add a
+    second time (a chat message, the places of a day on offer). */
+type AddOpts = { quiet?: boolean };
+const newKey = () => [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join("-");
+
+/**
+ * A post that adds something (an expense, a trip, an import), added once whatever the signal does.
+ * It goes out under a key, and the server adds a thing it already has under that key only once
+ * (once.ts there: the two lists of routes go together). So:
+ *
+ * - Tapped twice while the first is on its way, or just after: it is the first one, and both get its
+ *   answer. After 10 s without an answer that connection is probably dead: another tap then sends it
+ *   again on a new one.
+ * - No answer, or a 5xx (which a proxy can send in the server's name): it may have been added all
+ *   the same. The same thing within the hour goes out under the same key, so if it was, it isn't
+ *   added again, and the app says so: a second one may have been what was wanted.
+ * - Any other answer: the key is done with. The same thing on purpose is a new one.
+ *
+ * Not for a post whose meaning isn't all in its body ("test the connection", "fetch what's
+ * missing"): asked again, that is a new question.
+ */
+function add<T>(url: string, body: unknown, { quiet }: AddOpts = {}): Promise<Read<T>> {
+  const now = Date.now();
+  for (const [what, a] of adding) if (!a.answer && now - a.at > 3_600_000) adding.delete(what);
+  const what = `${url} ${JSON.stringify(body)}`;
+  const before = adding.get(what);
+  if (before?.answer) {
+    if (now - before.at > 10_000) { before.at = now; before.stop?.abort(); }
+    return before.answer;
+  }
+  const mine: Adding = { key: before?.key ?? newKey(), at: now, unsure: before?.unsure };
+  adding.set(what, mine);
+  const send = async (): Promise<Read<T>> => {
+    const stop = (mine.stop = new AbortController());
+    try {
+      return await http<T>("POST", `/api${url}`, body, { key: mine.key, signal: stop.signal, abandoned: () => stop.signal.aborted });
+    } catch (e) {
+      if (e instanceof OfflineError && e.sent) mine.unsure = true;
+      if (stop.signal.aborted) return send();
+      // Refused before it was sent: that says nothing about the time before, which may be there.
+      throw mine.unsure && e instanceof OfflineError && !e.sent ? new OfflineError(UNSURE, true) : e;
+    }
+  };
+  return (mine.answer = send().then((r) => {
+    // Kept a moment longer: a second tap can land after the answer but before the form is empty.
+    window.setTimeout(() => adding.delete(what), 500);
+    // Said only to someone who tried again, not when the browser repeated the request by itself.
+    if (before && r.replayed && !quiet) connection.addedBefore();
+    return r;
+  }, (e) => {
+    if (e.status < 500) adding.delete(what);
+    else mine.answer = undefined;
+    throw e;
+  }));
 }
 
 export const api = {
   get: <T>(url: string, opts?: ReadOpts) => http<T>("GET", `/api${url}`, undefined, opts).then((r) => r.data),
   /** api.get that also says whether the answer was the copy (see Read). */
   read: <T>(url: string, opts?: ReadOpts) => http<T>("GET", `/api${url}`, undefined, opts),
+  /** A post that adds something: once, however often it is tapped or sent again (see add). */
+  add: <T>(url: string, body: unknown, opts?: AddOpts) => add<T>(url, body, opts).then((r) => r.data),
   post: <T>(url: string, body?: unknown) => http<T>("POST", `/api${url}`, body).then((r) => r.data),
   put: <T>(url: string, body?: unknown) => http<T>("PUT", `/api${url}`, body).then((r) => r.data),
-  del: <T>(url: string) => http<T>("DELETE", `/api${url}`).then((r) => r.data),
+  del: <T>(url: string) => http<T>("DELETE", `/api${url}`).then((r) => {
+    // What was deleted may be what got no answer when it was added: added again, it is a new one.
+    for (const [what, a] of adding) if (!a.answer) adding.delete(what);
+    return r.data;
+  }),
 };
 
 export function gmapsLink(p: { gmaps_url?: string; lat: number | null; lng: number | null; name: string }) {

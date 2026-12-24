@@ -218,6 +218,19 @@ CREATE TABLE IF NOT EXISTS notifications (
   read_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
+
+-- The answer each save got, kept for a day under the key the phone sent with it: the same save
+-- arriving again (its answer was lost on the way back) gets this one instead of creating
+-- everything twice. See once.ts.
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  request_hash TEXT NOT NULL,                     -- sha256 of method, path and body: a key is one request's
+  status INTEGER NOT NULL,
+  answer TEXT NOT NULL,                           -- the JSON it was answered with
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, key)
+);
 `);
 
 // A job still marked "running" from before this process started can never finish — its in-memory

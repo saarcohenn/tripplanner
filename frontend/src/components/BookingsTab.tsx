@@ -11,6 +11,7 @@ import CurrencySelect from "./CurrencySelect";
 import DateRangePicker from "./DateRangePicker";
 import { AgodaMark, AirbnbMark, BookingMark, ExpediaMark, GoogleMark, SkyscannerMark } from "./ProviderIcons";
 import { fmtMoney } from "../currencies";
+import { emptied } from "../forms";
 import { convert, fxDate, HomeTotal, notCounted, rowHint, useRateBook } from "../fx";
 
 const KINDS = ["flight", "stay", "train", "bus", "ferry", "car", "activity", "other"];
@@ -186,14 +187,14 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
 
   async function add() {
     if (!form.title) return;
-    await api.post(`/trips/${trip.id}/bookings`, {
+    await api.add(`/trips/${trip.id}/bookings`, {
       ...form,
       leg_id: form.leg_id === "" ? null : form.leg_id,
       date: form.date || null,
       end_date: form.end_date || null,
       cost: form.cost === "" ? null : Number(form.cost),
     });
-    setForm({ ...form, title: "", date: "", end_date: "", cost: "", url: "", notes: "" });
+    setForm((f) => emptied(f, form, ["title", "date", "end_date", "cost", "url", "notes"]));
     await refresh();
   }
 

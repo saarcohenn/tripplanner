@@ -54,7 +54,7 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
     setProposal(null);
     setText("");
     try {
-      const r = await api.post<ChatTurn>(`/trips/${tripId}/plan/chat`, { day_id: day.id, message: msg });
+      const r = await api.add<ChatTurn>(`/trips/${tripId}/plan/chat`, { day_id: day.id, message: msg }, { quiet: true });
       setMessages(r.messages);
       setProposal(r.proposal);
       setSearched(r.searched || []);

@@ -57,11 +57,11 @@ function RoomCard({ room, currentUser, trips, reloadTrips }: {
     setError(null);
     try {
       if (pickedUserId) {
-        await api.post(`/rooms/${room.id}/invite`, { user_id: pickedUserId, role: inviteRole });
+        await api.add(`/rooms/${room.id}/invite`, { user_id: pickedUserId, role: inviteRole });
       } else {
         const target = identifier.trim();
         if (!target) return;
-        await api.post(`/rooms/${room.id}/invite`, { identifier: target, role: inviteRole });
+        await api.add(`/rooms/${room.id}/invite`, { identifier: target, role: inviteRole });
       }
       setIdentifier("");
       setHits([]);
@@ -195,7 +195,7 @@ export default function RoomsTab({ currentUser }: { currentUser: User }) {
     if (!newName.trim()) return;
     setCreating(true);
     try {
-      await api.post("/rooms", { name: newName.trim() });
+      await api.add("/rooms", { name: newName.trim() });
       setNewName("");
       await reload();
     } finally {

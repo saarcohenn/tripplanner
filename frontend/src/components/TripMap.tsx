@@ -300,7 +300,7 @@ export default function TripMap({
 
   async function doAdd() {
     if (!pending) return;
-    await api.post(`/trips/${trip.id}/places`, {
+    await api.add(`/trips/${trip.id}/places`, {
       name: pending.name || "Unnamed place",
       lat: pending.lat,
       lng: pending.lng,
@@ -308,7 +308,7 @@ export default function TripMap({
       photo_ref: pending.photo_ref || "",
       leg_id: pendingLeg === "" ? guessLeg(pending.lat, pending.lng) : pendingLeg,
     });
-    setPending(null);
+    setPending((p) => (p === pending ? null : p)); // not a pin dropped while this one was saved
     setResults([]);
     setQuery("");
     await refresh();

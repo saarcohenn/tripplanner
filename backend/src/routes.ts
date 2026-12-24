@@ -13,6 +13,7 @@ import { assertTripAccess, assertTripWrite, ensurePersonalRoom, roomIdsForUser }
 import { fetchSharedList } from "./gmapsList.js";
 import { getHistory, getLatest, isIsoDate, MAX_DATES, MAX_SYMBOLS } from "./fx.js";
 import { hhmmOrBlank as hhmm, sanitizeProposal, searchQueries, type Candidate } from "./dayChat.js";
+import { once } from "./once.js";
 
 export const api = Router();
 api.use(requireUser);
@@ -136,13 +137,13 @@ api.get("/rooms", wrap((req, res) => {
   res.json(rooms);
 }));
 
-api.post("/rooms", wrap((req, res) => {
+api.post("/rooms", wrap(once((req, res) => {
   const name = String(req.body.name || "").trim();
   if (!name) throw Object.assign(new Error("name is required"), { status: 400 });
   const r = db.prepare("INSERT INTO rooms (name, owner_id) VALUES (?, ?)").run(name, req.user.id);
   db.prepare("INSERT INTO room_members (room_id, user_id, role) VALUES (?, ?, 'owner')").run(r.lastInsertRowid, req.user.id);
   res.json(db.prepare("SELECT * FROM rooms WHERE id = ?").get(r.lastInsertRowid));
-}));
+})));
 
 function assertRoomMember(userId: number, roomId: number) {
   const member = db.prepare("SELECT role FROM room_members WHERE room_id = ? AND user_id = ?").get(roomId, userId) as { role: string } | undefined;
@@ -160,7 +161,7 @@ api.get("/rooms/:id/members", wrap((req, res) => {
   res.json(members);
 }));
 
-api.post("/rooms/:id/invite", wrap((req, res) => {
+api.post("/rooms/:id/invite", wrap(once((req, res) => {
   const roomId = Number(req.params.id);
   const me = assertRoomMember(req.user.id, roomId);
   if (me.role !== "owner") throw Object.assign(new Error("Only the room owner can invite members"), { status: 403 });
@@ -186,7 +187,7 @@ api.post("/rooms/:id/invite", wrap((req, res) => {
     target.id, `${inviter} added you to "${room.name}" as ${role === "viewer" ? "a viewer" : "an editor"}.`
   );
   res.json({ ok: true });
-}));
+})));
 
 // ---------- in-app notifications ----------
 api.get("/notifications", wrap((req, res) => {
@@ -272,7 +273,7 @@ api.get("/trips", wrap((req, res) => {
   ).all(req.user.id, ...rooms));
 }));
 
-api.post("/trips", wrap((req, res) => {
+api.post("/trips", wrap(once((req, res) => {
   const { name, trip_type = "round", start_date = null, end_date = null, home_city = "", budget = null, currency = "USD", notes = "" } = req.body;
   if (!name) throw Object.assign(new Error("name is required"), { status: 400 });
   const roomId = req.body.room_id ? Number(req.body.room_id) : defaultRoomId(req.user.id);
@@ -281,7 +282,7 @@ api.post("/trips", wrap((req, res) => {
     `INSERT INTO trips (name, trip_type, start_date, end_date, home_city, budget, currency, notes, room_id) VALUES (?,?,?,?,?,?,?,?,?)`
   ).run(name, trip_type, start_date, end_date, home_city, budget, currency, notes, roomId);
   res.json(db.prepare("SELECT * FROM trips WHERE id = ?").get(r.lastInsertRowid));
-}));
+})));
 
 api.get("/trips/:id", wrap((req, res) => {
   assertTripAccess(req.user.id, Number(req.params.id));
@@ -349,16 +350,22 @@ const children: Record<string, ChildSpec> = {
 };
 
 for (const [name, spec] of Object.entries(children)) {
-  api.post(`/trips/:tripId/${name}`, wrap((req, res) => {
+  api.post(`/trips/:tripId/${name}`, wrap(once((req, res) => {
     const tripId = Number(req.params.tripId);
     assertTripWrite(req.user.id, tripId);
-    const cols = spec.fields.filter((f) => f in req.body);
+    const body = { ...req.body };
+    // A new city goes last. Older apps send their own count of the cities instead, which puts it
+    // in the middle once a few have been deleted.
+    if (name === "legs" && body.seq == null) {
+      body.seq = (db.prepare("SELECT COALESCE(MAX(seq), -1) + 1 AS n FROM legs WHERE trip_id = ?").get(tripId) as { n: number }).n;
+    }
+    const cols = spec.fields.filter((f) => f in body);
     const r = db.prepare(
       `INSERT INTO ${spec.table} (trip_id${cols.map((c) => `, ${c}`).join("")}) VALUES (?${", ?".repeat(cols.length)})`
-    ).run(tripId, ...cols.map((c) => cellValue(c, req.body[c])));
+    ).run(tripId, ...cols.map((c) => cellValue(c, body[c])));
     if (spec.affectsPlan) bumpPlanVersion(tripId);
     res.json(db.prepare(`SELECT * FROM ${spec.table} WHERE id = ?`).get(r.lastInsertRowid));
-  }));
+  })));
 
   api.put(`/${name}/:id`, wrap((req, res) => {
     const id = Number(req.params.id);
@@ -542,7 +549,7 @@ api.delete("/trips/:id/plan/chat", wrap((req, res) => {
   res.json({ ok: true });
 }));
 
-api.post("/trips/:id/plan/chat", wrap(async (req, res) => {
+api.post("/trips/:id/plan/chat", wrap(once(async (req, res) => {
   const tripId = Number(req.params.id);
   assertTripWrite(req.user.id, tripId);
   const dayId = String(req.body.day_id || "");
@@ -644,7 +651,7 @@ api.post("/trips/:id/plan/chat", wrap(async (req, res) => {
   ).all(tripId, dayId);
 
   res.json({ reply, proposal, searched, messages });
-}));
+})));
 
 // ---------- the advisor, one day at a time ----------
 // Cached against a hash of the day itself rather than a timestamp, so "is this still about what
@@ -1003,7 +1010,7 @@ function importedPlan(plan: any, placeIdByName: Map<string, number>): object | n
   return days.length ? { days, unscheduled_place_ids: [], notes: str(plan.notes) } : null;
 }
 
-api.post("/import/conversation", wrap(async (req, res) => {
+api.post("/import/conversation", wrap(once(async (req, res) => {
   const text: string = req.body.text || "";
   if (text.trim().length < 50) {
     throw Object.assign(new Error("Paste the full conversation text (got almost nothing)"), { status: 400 });
@@ -1077,7 +1084,7 @@ api.post("/import/conversation", wrap(async (req, res) => {
   });
   const tripId = tx();
   res.json({ trip_id: tripId, direct: !!direct });
-}));
+})));
 
 // ---------- adding to a trip that already exists, in prose ----------
 // Two steps on purpose. The LLM call only ever *proposes* — it reads the trip, works out what the
@@ -1156,7 +1163,7 @@ api.post("/trips/:id/import/preview", wrap(async (req, res) => {
   });
 }));
 
-api.post("/trips/:id/import/apply", wrap((req, res) => {
+api.post("/trips/:id/import/apply", wrap(once((req, res) => {
   const tripId = Number(req.params.id);
   assertTripWrite(req.user.id, tripId);
   const body = req.body || {};
@@ -1236,7 +1243,7 @@ api.post("/trips/:id/import/apply", wrap((req, res) => {
   tx();
   bumpPlanVersion(tripId);
   res.json({ added });
-}));
+})));
 
 // ---------- Google Places (English search + photos) ----------
 // The Maps key can come from Settings (DB) or the GOOGLE_MAPS_API_KEY env var (docker-compose).
@@ -1462,7 +1469,7 @@ api.post(`/trips/:id/places/assign-legs`, wrap((req, res) => {
   res.json({ assigned, skipped, located_legs: legs.filter((l) => l.lat != null && l.lng != null).length });
 }));
 
-api.post(`/trips/:id/places/import`, wrap((req, res) => {
+api.post(`/trips/:id/places/import`, wrap(once((req, res) => {
   const tripId = Number(req.params.id);
   assertTripWrite(req.user.id, tripId);
   const items: ImportCandidate[] = rowsOf(req.body.items, "name").map((it) => ({
@@ -1500,7 +1507,7 @@ api.post(`/trips/:id/places/import`, wrap((req, res) => {
   tx(items);
   bumpPlanVersion(tripId);
   res.json({ imported: items.length });
-}));
+})));
 
 // ---------- FX rates (fx.ts: day rates from the ECB via Frankfurter, today's from open.er-api) ----------
 /**

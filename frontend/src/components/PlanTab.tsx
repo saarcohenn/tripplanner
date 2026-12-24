@@ -234,6 +234,10 @@ export default function PlanTab({
   const [editingOn, setEditing] = useState(false);
   const editing = editingOn && !ro;
   useEffect(() => { if (ro) setEditing(false); }, [ro]);
+  // The chat outlives that, hidden: what was typed, or the day on offer, is still there to go on
+  // with. "Done editing" does close it.
+  const [chatOpen, setChatOpen] = useState(false);
+  useEffect(() => { if (editing) setChatOpen(true); }, [editing]);
   // Closed by default on a phone, where the map pushed the first stop of the day three-quarters
   // of the way down the screen; remembered either way once you've chosen.
   const [showMap, setShowMapState] = useState(mapStartsOpen);
@@ -592,12 +596,17 @@ export default function PlanTab({
   // ---------- applying what the chat proposed ----------
   // Places the chat found are created here, not on the server, so they go through the same
   // endpoint as any place you add by hand and land in the trip list like everything else.
+  // The places a proposal has already put on the trip, for when the signal goes half-way through:
+  // "Use this day" again goes on from there instead of adding the first ones a second time.
+  const createdFor = useRef(new WeakMap<ChatProposal, Map<string, number>>());
   async function applyChatProposal(proposal: ChatProposal) {
     const cur = docRef.current;
     if (!cur || !day) return;
-    const refToId = new Map<string, number>();
+    const refToId = createdFor.current.get(proposal) ?? new Map<string, number>();
+    createdFor.current.set(proposal, refToId);
     for (const np of proposal.new_places) {
-      const created = await api.post<Place>(`/trips/${trip.id}/places`, {
+      if (refToId.has(np.ref)) continue;
+      const created = await api.add<Place>(`/trips/${trip.id}/places`, {
         name: np.name,
         category: "other",
         lat: np.lat, lng: np.lng,
@@ -606,7 +615,7 @@ export default function PlanTab({
         notes: np.address || "",
         leg_id: activeLeg?.id ?? null,
         duration_min: 60,
-      });
+      }, { quiet: true });
       refToId.set(np.ref, created.id);
     }
     const items: PlanItem[] = proposal.items.map((it) => {
@@ -738,7 +747,7 @@ export default function PlanTab({
           <div className="plan-head-actions">
             <button
               className={`chip-toggle${editing ? " active" : ""}${unavailable(ro)}`} aria-pressed={editing}
-              aria-disabled={ro || undefined} onClick={guard(() => setEditing((v) => !v))}
+              aria-disabled={ro || undefined} onClick={guard(() => { setEditing((v) => !v); setChatOpen(false); })}
             ><Pencil size={13} /> {editing ? "Done editing" : "Edit"}</button>
             {/* Only a view, so it works offline too (the day card then says the map needs a
                 connection). Opening starts the map's download: a fresh attempt, if it failed before. */}
@@ -1082,8 +1091,10 @@ export default function PlanTab({
         )}
 
         {/* Per-day, because "replan the day" only means anything against a specific day. */}
-        {editing && day && (
-          <DayChat tripId={trip.id} day={day} llmReady={llmReady} onApply={applyChatProposal} />
+        {(editing || chatOpen) && day && (
+          <div hidden={!editing}>
+            <DayChat tripId={trip.id} day={day} llmReady={llmReady} onApply={applyChatProposal} />
+          </div>
         )}
 
         {unscheduled.length > 0 && !editing && (

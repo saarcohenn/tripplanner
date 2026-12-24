@@ -7,7 +7,7 @@ import BoardingPass from "./BoardingPass";
 import DateRangePicker from "./DateRangePicker";
 import DonutChart from "./DonutChart";
 import { PageNotice } from "./ErrorBoundary";
-import { OfflineNotice } from "./OfflineBanner";
+import { OfflineNotice, AddedBeforeNotice } from "./OfflineBanner";
 import PageLoading from "./PageLoading";
 import RankedBars from "./RankedBars";
 import TimeField from "./TimeField";
@@ -193,14 +193,16 @@ export default function KitchenSink() {
         Overview and Plan from the copy saved the last time there was signal, read-only. The notice
         in its usual state; for 5 s after a tap on something that needs a connection; after a change
         that went out with no answer back, until the connection returns; and back online while the
-        trip is read again. Controls that can't be used stay in place, marked unavailable, and a tap
-        says why in the notice. A locked form keeps its values in full ink.
+        trip is read again. Last, for 8 s, that something added again was there since the first try.
+        Controls that can't be used stay in place, marked unavailable, and a tap says why in the
+        notice. A locked form keeps its values in full ink.
       </p>
       <div className="ks-stack">
         <OfflineNotice offline savedAt={minutesAgo(12)} now={now} onRetry={async () => {}} />
         <OfflineNotice offline savedAt={minutesAgo(180)} now={now} nudged onRetry={async () => {}} />
         <OfflineNotice offline savedAt={minutesAgo(12)} now={now} unsure onRetry={async () => {}} />
         <OfflineNotice offline={false} savedAt={minutesAgo(180)} now={now} />
+        <AddedBeforeNotice />
       </div>
       <div className="ks-row">
         <button className="primary btn-icon unavailable" aria-disabled="true"><Plus size={15} /> New trip</button>

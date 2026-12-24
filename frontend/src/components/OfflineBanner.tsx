@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CloudOff, RefreshCw } from "lucide-react";
+import { Check, CloudOff, RefreshCw } from "lucide-react";
 import { relativeTime, useMinuteClock } from "../clock";
 import { useConnection } from "../connection";
 
@@ -11,7 +11,7 @@ import { useConnection } from "../connection";
  * page, so it stays in view while you read.
  */
 export default function OfflineBanner({ onRetry }: { onRetry: () => Promise<void> }) {
-  const { offline, copyFrom, nudge, unsure } = useConnection();
+  const { offline, copyFrom, nudge, unsure, addedBefore } = useConnection();
   const clock = useMinuteClock();
   const [nudged, setNudged] = useState(false);
   useEffect(() => {
@@ -21,15 +21,48 @@ export default function OfflineBanner({ onRetry }: { onRetry: () => Promise<void
     return () => window.clearTimeout(t);
   }, [nudge]);
   // A change sent with no answer back: said until the connection is back, when the page shows
-  // whether it was saved. Not for 5 s like a tap: tried again blind, it could be saved twice.
+  // whether it was saved.
   const [unsureShown, setUnsureShown] = useState(false);
   useEffect(() => { if (unsure) { setUnsureShown(true); setNudged(false); } }, [unsure]);
   useEffect(() => { if (!offline) setUnsureShown(false); }, [offline]);
 
-  if (!offline && copyFrom == null) return null;
+  const [repeated, setRepeated] = useState(false);
+  useEffect(() => {
+    if (!addedBefore) return;
+    setRepeated(true);
+    const t = window.setTimeout(() => setRepeated(false), 8000);
+    return () => window.clearTimeout(t);
+  }, [addedBefore]);
+
+  if (!offline && copyFrom == null) return repeated ? <AddedBeforeNotice key={addedBefore} /> : null;
   return (
     <OfflineNotice offline={offline} savedAt={copyFrom} now={clock} nudged={nudged} unsure={unsureShown}
       nudge={nudge + unsure} onRetry={onRetry} />
+  );
+}
+
+/** The live region is on the page a moment before its first words, so they are announced too: a
+    region that arrives with its text already in it often isn't. */
+function useSpeak(): boolean {
+  const [speak, setSpeak] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setSpeak(true), 50);
+    return () => window.clearTimeout(t);
+  }, []);
+  return speak;
+}
+
+/**
+ * For 8 s after something was added again that was there since the first time (that answer was
+ * lost). Nothing was added now, which someone who did want a second one has to be told.
+ */
+export function AddedBeforeNotice() {
+  const speak = useSpeak();
+  return (
+    <div className="banner busy icon-line">
+      <Check size={14} aria-hidden="true" />
+      <span role="status">{speak ? "Already saved the first time. Nothing was added twice." : "\u00a0"}</span>
+    </div>
   );
 }
 
@@ -53,13 +86,7 @@ export function OfflineNotice({ offline, savedAt, now = new Date(), nudged = fal
   onRetry?: () => Promise<void>;
 }) {
   const [trying, setTrying] = useState(false);
-  // The live region is on the page a moment before its first words, so they are announced too: a
-  // region that arrives with its text already in it often isn't.
-  const [speak, setSpeak] = useState(false);
-  useEffect(() => {
-    const t = window.setTimeout(() => setSpeak(true), 50);
-    return () => window.clearTimeout(t);
-  }, []);
+  const speak = useSpeak();
   const saved = savedAt != null ? new Date(savedAt) : null;
   const ago = saved ? relativeTime(saved, now) : "";
   function retry() {

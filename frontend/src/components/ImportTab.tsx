@@ -30,7 +30,7 @@ export default function ImportTab({ trips, selectedId, llmReady, onImported, ref
     setBusy(true);
     setError(null);
     try {
-      const r = await api.post<{ trip_id: number }>("/import/conversation", { text });
+      const r = await api.add<{ trip_id: number }>("/import/conversation", { text });
       setText("");
       await onImported(r.trip_id);
     } catch (e: any) {

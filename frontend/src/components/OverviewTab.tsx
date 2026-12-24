@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, GripVertical } from "lucide-react";
 import { airportCode } from "../airports";
 import { api } from "../api";
 import { readOnly, useConnection } from "../connection";
+import { emptied } from "../forms";
 import type { Leg, TripDetail } from "../types";
 import BoardingPass from "./BoardingPass";
 import TodayCard from "./TodayCard";
@@ -63,13 +64,12 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
 
   async function addLeg() {
     if (!newLeg.city) return;
-    await api.post(`/trips/${trip.id}/legs`, {
+    await api.add(`/trips/${trip.id}/legs`, {
       ...newLeg,
       arrive_date: newLeg.arrive_date || null,
       depart_date: newLeg.depart_date || null,
-      seq: legs.length,
-    });
-    setNewLeg({ city: "", country: "", arrive_date: "", depart_date: "" });
+    }); // where it goes (last) is the server's to say: sent again after a lost answer, it's the same save
+    setNewLeg((l) => emptied(l, newLeg, ["city", "country", "arrive_date", "depart_date"]));
     await refresh();
   }
 

@@ -17,9 +17,10 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
 
   async function add() {
     if (!text.trim()) return;
-    await api.post(`/trips/${trip.id}/todos`, { text, category: cat, due_date: due || null });
-    setText("");
-    setDue("");
+    await api.add(`/trips/${trip.id}/todos`, { text, category: cat, due_date: due || null });
+    // Not what was typed meanwhile (see emptied in forms.ts).
+    setText((t) => (t === text ? "" : t));
+    setDue((d) => (d === due ? "" : d));
     await refresh();
   }
 
