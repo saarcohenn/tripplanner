@@ -192,7 +192,7 @@ body {
   position: absolute; top: 34px; left: 0; width: min(300px, calc(100vw - 24px));
   max-height: 340px; overflow-y: auto; background: var(--card); border: 1px solid var(--border);
   border-radius: 12px; box-shadow: var(--shadow-lg); z-index: 30; padding: 4px 0;
-  animation: pop 0.2s var(--ease-out) both;
+  animation: pop 0.2s var(--ease-out) backwards;
 }
 .notif-panel-head { font-weight: 600; font-size: 13px; padding: 8px 12px 4px; }
 .notif-list { list-style: none; margin: 0; padding: 0; }
@@ -203,7 +203,7 @@ body {
 .trip-list li {
   display: flex; align-items: center; gap: 4px; border-radius: 10px; padding: 2px; margin: 2px 0;
   transition: background 0.2s var(--ease);
-  animation: rise 0.26s var(--ease-out) both;
+  animation: rise 0.26s var(--ease-out) backwards;
 }
 .trip-list li.active { background: var(--selected-tint); }
 .trip-list li.active .trip-name { color: var(--text); font-weight: 600; }
@@ -344,7 +344,9 @@ body {
 /* ---------- motion ----------
    One shared vocabulary: --ease for anything interactive, entrance keyframes for content
    that appears. Everything here collapses to nothing under prefers-reduced-motion (bottom
-   of file), so no animation is load-bearing for comprehension. */
+   of file), so no animation is load-bearing for comprehension.
+   Entrances fill backwards, never both: a last frame that is kept goes on overruling the
+   element's own opacity and transform, and paints it, shadow and all, above what follows it. */
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pop { from { opacity: 0; transform: scale(0.96) translateY(6px); } to { opacity: 1; transform: none; } }
@@ -372,7 +374,7 @@ body {
 /* A page whose code is still downloading (PageLoading). Hidden for its first 250 ms, so a page
    that arrives quickly never flashes it, then a quiet skeleton in ink: no amber, because nothing
    here is "now", and no spinner. */
-.main > .pad.page-loading { animation: fade 0.2s 0.25s both; }
+.main > .pad.page-loading { animation: fade 0.2s 0.25s backwards; }
 .page-loading-bar {
   height: 14px; margin: 12px 0; border-radius: 7px; background: var(--track);
   animation: soft-pulse 1.6s ease-in-out infinite;
@@ -396,7 +398,7 @@ body {
   position: relative;
   padding-top: calc(38.2% * var(--rows, 1));
   container-type: inline-size;
-  animation: pop 0.4s var(--ease-out) both;
+  animation: pop 0.4s var(--ease-out) backwards;
   transition: padding-top 0.55s var(--ease-out);
 }
 .bp-pass {
@@ -636,7 +638,7 @@ body {
 .banner {
   margin: 8px 18px 0; padding: 10px 16px; font-size: 13px;
   border-radius: 10px; border: 1px solid;
-  animation: rise 0.28s var(--ease-out) both;
+  animation: rise 0.28s var(--ease-out) backwards;
 }
 .banner.error { background: var(--banner-error-bg); color: var(--banner-error-fg); border-color: var(--banner-error-bd); cursor: pointer; }
 .banner.warn { background: var(--banner-warn-bg); color: var(--banner-warn-fg); border-color: var(--banner-warn-bd); }
@@ -882,12 +884,11 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
   display: flex; align-items: center; gap: 10px;
   background: var(--card); border: 1px solid var(--border);
   border-radius: 12px; box-shadow: var(--shadow); padding: 11px 14px; margin: 8px 0;
-  transition: opacity 0.2s var(--ease), box-shadow 0.2s var(--ease-out),
-              border-color 0.2s var(--ease), transform 0.2s var(--ease-out);
-  animation: rise 0.28s var(--ease-out) both;
+  transition: box-shadow 0.2s var(--ease-out), border-color 0.2s var(--ease);
+  animation: rise 0.28s var(--ease-out) backwards;
 }
-.todo:hover { transform: translateX(2px); border-color: var(--border-strong); }
-.todo.done { opacity: 0.55; box-shadow: none; }
+.todo:hover { border-color: var(--border-strong); }
+.todo.done { box-shadow: none; }
 .todo.done .todo-text { text-decoration: line-through; }
 .todo input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--selected); }
 .todo-lead { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
@@ -996,9 +997,14 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
   display: flex;
   border: 1px solid var(--border); border-radius: 14px;
   box-shadow: var(--shadow-lg); overflow: hidden;
-  animation: pop 0.35s var(--ease-out) both;
+  animation: pop 0.35s var(--ease-out) backwards;
 }
-.map { flex: 1; min-height: 0; }
+/* Isolated like .day-map, so Leaflet's own z-indexes (up to 1000) stay under pop-ups. Here and not on
+   the frame, whose shadow would then be painted over the legend below it and dim the words. */
+.map { flex: 1; min-height: 0; isolation: isolate; }
+/* The map couldn't be shown (MapPart.tsx): said in the middle of its frame, which keeps its size. */
+.map.empty { display: grid; place-content: center; justify-items: center; gap: 8px; padding: 12px; }
+.map.empty p { margin: 0; }
 /* Trip-relevant POI layer toggles, above the map. */
 .poi-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 8px; }
 
@@ -1026,7 +1032,7 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
   position: absolute; bottom: 0; right: calc(100% + 8px); min-width: 132px;
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
   box-shadow: var(--shadow-lg); padding: 6px; display: flex; flex-direction: column; gap: 2px;
-  animation: pop 0.18s var(--ease-out) both;
+  animation: pop 0.18s var(--ease-out) backwards;
 }
 .map-settings-head {
   font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px;
@@ -1179,7 +1185,7 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
   background: var(--card); border: 1px solid var(--border);
   border-radius: 14px; box-shadow: var(--shadow); padding: 14px 16px; margin: 12px 0;
   transition: box-shadow 0.2s var(--ease-out), border-color 0.2s var(--ease);
-  animation: rise 0.3s var(--ease-out) both;
+  animation: rise 0.3s var(--ease-out) backwards;
 }
 .day-card:hover { box-shadow: var(--shadow-lg); border-color: var(--border-strong); }
 .day-head { display: flex; gap: 8px; align-items: center; }
@@ -1310,10 +1316,10 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
   content: ""; position: absolute; left: 6px; right: 6px; top: 6px; height: 3px;
   border-radius: 99px; background: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-tint);
-  animation: fade 0.14s var(--ease) both;
+  animation: fade 0.14s var(--ease) backwards;
 }
 /* Where it ended up, said once and quietly, so a drop into a long list doesn't need hunting for. */
-.plan-row .item.just-landed { animation: land 0.45s var(--ease-out) both; }
+.plan-row .item.just-landed { animation: land 0.45s var(--ease-out) backwards; }
 @keyframes land {
   0% { background: var(--accent-tint); box-shadow: inset 0 0 0 1px var(--accent); transform: scale(0.985); }
   60% { background: var(--accent-tint); box-shadow: inset 0 0 0 1px var(--accent); transform: none; }
@@ -1329,7 +1335,7 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
   background: var(--card); border: 1px solid var(--accent);
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
   will-change: transform;
-  animation: lift 0.14s var(--ease-out) both;
+  animation: lift 0.14s var(--ease-out) backwards;
 }
 .drag-ghost-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; }
 .drag-ghost-text { display: grid; gap: 1px; min-width: 0; }
@@ -1630,11 +1636,10 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
   position: relative; cursor: pointer;
   background: var(--card); border: 1px solid var(--border); border-radius: 14px;
   box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column;
-  transition: transform 0.22s var(--ease-out), box-shadow 0.22s var(--ease-out),
-              border-color 0.22s var(--ease), opacity 0.22s var(--ease);
-  animation: pop 0.32s var(--ease-out) both;
+  transition: box-shadow 0.22s var(--ease-out), border-color 0.22s var(--ease);
+  animation: pop 0.32s var(--ease-out) backwards;
 }
-.pcard:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); border-color: var(--border-strong); }
+.pcard:hover { box-shadow: var(--shadow-lg); border-color: var(--border-strong); }
 /* Selected card ↔ selected map pin are the same state, so they share the accent ring. */
 .pcard.selected {
   border-color: var(--text);
@@ -1642,7 +1647,9 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
 }
 /* Category stripe down the photo's leading edge, matching that category's map-pin colour. */
 .pcard-cat { position: absolute; top: 0; left: 0; width: 5px; height: 160px; z-index: 1; }
-.pcard.dropped { opacity: 0.5; }
+/* Dropped from the plan: struck through like a finished to-do. Fading the card instead took its
+   text down to 2.2:1, under the contrast floor. */
+.pcard.dropped strong { text-decoration: line-through; }
 .pcard-img { width: 100%; height: 160px; object-fit: cover; display: block; transition: transform 0.4s var(--ease-out); }
 .pcard:hover .pcard-img { transform: scale(1.04); }
 .pcard-img.empty {
@@ -1686,7 +1693,7 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
   background: var(--card); border: 1px solid var(--border); border-radius: 10px;
   box-shadow: var(--shadow-lg); list-style: none; margin: 0; padding: 4px;
   max-height: 220px; overflow-y: auto;
-  animation: pop 0.18s var(--ease-out) both;
+  animation: pop 0.18s var(--ease-out) backwards;
 }
 .autocomplete li { padding: 8px 10px; border-radius: 7px; cursor: pointer; font-size: 13px; transition: background 0.15s var(--ease), color 0.15s var(--ease); }
 .autocomplete li:hover, .autocomplete li.active { background: var(--selected-tint); color: var(--text); }
@@ -1717,10 +1724,10 @@ input.subtle:hover, input.subtle:focus, select.subtle:hover, select.subtle:focus
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
   box-shadow: var(--shadow); margin: 8px 0; overflow: hidden;
   transition: box-shadow 0.2s var(--ease-out), border-color 0.2s var(--ease);
-  animation: rise 0.3s var(--ease-out) both;
+  animation: rise 0.3s var(--ease-out) backwards;
 }
 .bcard:hover { box-shadow: var(--shadow-lg); border-color: var(--border-strong); }
-.bcard-body { animation: rise 0.24s var(--ease-out) both; }
+.bcard-body { animation: rise 0.24s var(--ease-out) backwards; }
 .bcard-head {
   display: flex; align-items: center; gap: 10px; width: 100%;
   background: none; border: none; border-radius: 0; box-shadow: none;
@@ -1738,10 +1745,10 @@ input.subtle:hover, input.subtle:focus, select.subtle:hover, select.subtle:focus
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
   box-shadow: var(--shadow); overflow: hidden;
   transition: opacity 0.15s var(--ease), box-shadow 0.2s var(--ease-out), border-color 0.2s var(--ease);
-  animation: rise 0.3s var(--ease-out) both;
+  animation: rise 0.3s var(--ease-out) backwards;
 }
 .leg-card:hover { box-shadow: var(--shadow-lg); border-color: var(--border-strong); }
-.leg-body { animation: rise 0.24s var(--ease-out) both; }
+.leg-body { animation: rise 0.24s var(--ease-out) backwards; }
 .leg-card.dragging { opacity: 0.5; }
 .leg-card.drag-over { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
 .leg-head { display: flex; align-items: stretch; }
@@ -1852,7 +1859,7 @@ input.subtle:hover, input.subtle:focus, select.subtle:hover, select.subtle:focus
 .day-exp {
   background: var(--card); border: 1px solid var(--border); border-radius: 14px;
   box-shadow: var(--shadow); overflow: hidden;
-  animation: rise 0.3s var(--ease-out) both;
+  animation: rise 0.3s var(--ease-out) backwards;
 }
 /* The whole header is the fold's hit target, so it is a button — stripped of the global
    button chrome the way .bcard-head is, and full width so the tap lands anywhere on the row. */
@@ -1989,13 +1996,13 @@ details summary { cursor: pointer; margin: 8px 0 4px; }
   display: flex; justify-content: center; z-index: 1000;
   padding: 20px;
   overflow-y: auto; overscroll-behavior: contain;
-  animation: fade 0.18s var(--ease) both;
+  animation: fade 0.18s var(--ease) backwards;
 }
 .modal {
   background: var(--card); border-radius: 16px;
   padding: 20px 22px; max-width: 460px; width: 100%;
   box-shadow: var(--shadow-lg);
-  animation: pop 0.26s var(--ease-out) both;
+  animation: pop 0.26s var(--ease-out) backwards;
   /* `margin: auto` centres a flex item AND keeps both its edges reachable when it is taller
      than the overlay. `align-items: center` does not: it overflows equally in both directions
      and the top half becomes unscrollable, which is why a long insight looked stuck under the
@@ -2021,7 +2028,7 @@ details summary { cursor: pointer; margin: 8px 0 4px; }
     border-radius: 20px 20px 0 0;
     max-height: 88dvh;
     padding: 8px 18px calc(18px + env(safe-area-inset-bottom));
-    animation: sheet-up 0.3s var(--ease-out) both;
+    animation: sheet-up 0.3s var(--ease-out) backwards;
   }
   .modal > .modal-scroll { margin: 0 -18px; padding: 0 18px; }
   /* The grab bar says "this came from the bottom and goes back there" before anything is read. */
@@ -2033,19 +2040,19 @@ details summary { cursor: pointer; margin: 8px 0 4px; }
 }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .modal { animation: fade 0.15s var(--ease) both; }
+  .modal { animation: fade 0.15s var(--ease) backwards; }
 }
 
 /* ---------- mobile menu drawer ---------- */
 .crumb { display: none; }
 .drawer-overlay {
   position: fixed; inset: 0; background: var(--overlay); z-index: 1200;
-  animation: fade 0.2s var(--ease) both;
+  animation: fade 0.2s var(--ease) backwards;
 }
 .drawer {
   position: absolute; top: 0; left: 0; bottom: 0; width: 250px;
   background: var(--card); box-shadow: var(--shadow-lg);
-  animation: slide-in-left 0.26s var(--ease-out) both;
+  animation: slide-in-left 0.26s var(--ease-out) backwards;
   padding: 12px; padding-top: calc(12px + env(safe-area-inset-top));
   padding-bottom: calc(12px + env(safe-area-inset-bottom));
   overflow-y: auto; display: flex; flex-direction: column; gap: 1px;
@@ -2282,7 +2289,7 @@ svg.lucide { flex: 0 0 auto; vertical-align: -0.15em; }
 .drp-pop {
   position: fixed; z-index: 60;
   background: var(--card); border: 1px solid var(--border); border-radius: 14px;
-  box-shadow: var(--shadow-lg); padding: 12px; animation: pop 0.18s var(--ease-out) both;
+  box-shadow: var(--shadow-lg); padding: 12px; animation: pop 0.18s var(--ease-out) backwards;
 }
 .drp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .drp-hint { font-size: 12px; color: var(--muted); font-weight: 500; }
@@ -2360,7 +2367,7 @@ svg.lucide { flex: 0 0 auto; vertical-align: -0.15em; }
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  .pcard:hover, .todo:hover, button:hover:not(:disabled) { transform: none !important; }
+  button:hover:not(:disabled) { transform: none !important; }
   .pcard:hover .pcard-img { transform: none !important; }
   /* The bell, spinner, locate pulse and loading skeleton are decorative — stop them outright
      rather than letting the blanket 0.01ms rule spin them imperceptibly fast. */

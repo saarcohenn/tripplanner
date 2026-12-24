@@ -5,8 +5,10 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { api } from "./routes.js";
 import { authRouter } from "./authRoutes.js";
+import { compress } from "./compress.js";
 
 const app = express();
+app.use(compress);
 app.use(express.json({ limit: "5mb" }));
 // API answers are never stored by the browser: the service worker's copy for the road (redacted,
 // and wiped on logout) is the only one kept on a phone. A route that sets its own Cache-Control

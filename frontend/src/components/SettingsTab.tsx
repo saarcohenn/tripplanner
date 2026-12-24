@@ -158,7 +158,11 @@ function AdminUsersPanel({ currentUser }: { currentUser: User }) {
   );
 }
 
-export default function SettingsTab({ currentUser }: { currentUser: User }) {
+export default function SettingsTab({ currentUser, onSaved }: {
+  currentUser: User;
+  /** The app reads the key again, so the maps and photos use it without a reload. */
+  onSaved: () => Promise<void>;
+}) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [gmapsKey, setGmapsKey] = useState("");
   const [status, setStatus] = useState<string | null>(null);
@@ -174,7 +178,7 @@ export default function SettingsTab({ currentUser }: { currentUser: User }) {
 
   async function save() {
     await api.put("/settings", { google_maps_api_key: gmapsKey });
-    await reload();
+    await Promise.all([reload(), onSaved()]);
     setStatus("Saved.");
   }
 

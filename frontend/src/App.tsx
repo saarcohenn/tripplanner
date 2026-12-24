@@ -12,6 +12,7 @@ import {
   BookingsTab, ExpensesTab, ImportTab, PlacesTab, PlanTab, ProfileTab, RoomsTab, SettingsTab, TodosTab,
   preloadPage, warmOfflineCopy, warmPages,
 } from "./pages";
+import { noMapsAnswer, setMapsKey } from "./mapLibrary";
 import PageLoading from "./components/PageLoading";
 import SetupAdminForm from "./components/SetupAdminForm";
 import AuthGate from "./components/AuthGate";
@@ -282,8 +283,14 @@ export default function App() {
   const latestLoadDetail = useRef(loadDetail);
   useLayoutEffect(() => { latestLoadDetail.current = loadDetail; }, [loadDetail]);
 
+  // The maps wait for this answer to know which library to fetch. Without one they use
+  // OpenStreetMap; offline there's no map to draw, and catching up asks again.
   const loadAppConfig = useCallback(async () => {
-    setAppConfig(await api.get<AppConfig>("/app-config"));
+    try {
+      const config = await api.get<AppConfig>("/app-config", { background: true });
+      setAppConfig(config);
+      setMapsKey(config.google_maps_api_key || null);
+    } catch { if (!connection.get().offline) noMapsAnswer(); }
   }, []);
 
   const loadNotifications = useCallback(async () => {
@@ -297,7 +304,7 @@ export default function App() {
   // The first loads count as app start (ReadOpts.boot): on a weak signal they show the copy.
   useEffect(() => { if (authState === "ready") loadTrips({ boot: true }).catch(showError); }, [loadTrips, authState]);
   useEffect(() => { if (authState === "ready") loadDetail({ boot: true }).catch(showError); }, [loadDetail, authState]);
-  useEffect(() => { if (authState === "ready") loadAppConfig().catch(() => {}); }, [loadAppConfig, authState]);
+  useEffect(() => { if (authState === "ready") void loadAppConfig(); }, [loadAppConfig, authState]);
   // Polled rather than pushed — invites are infrequent, not worth an SSE channel just for this.
   useEffect(() => {
     if (authState !== "ready") return;
@@ -438,6 +445,7 @@ export default function App() {
         for (let tries = 0; openLive === null && tries < 3; tries++) openLive = await latestLoadDetail.current();
         if (live && tripsLive && openLive) setCaughtUp((n) => n + 1);
         loadNotifications().catch(() => {});
+        void loadAppConfig();
       } else if (authState === "loggedOut" && bootFailedOffline.current) {
         await checkSession();
       }
@@ -445,7 +453,7 @@ export default function App() {
       .finally(() => { catching.current = null; });
     catching.current = run;
     return run;
-  }, [authState, selectedId, loadTrips, loadDetail, loadNotifications, signedOut, checkSession]);
+  }, [authState, selectedId, loadTrips, loadDetail, loadNotifications, loadAppConfig, signedOut, checkSession]);
 
   // Every way back from offline catches up, not only Retry: an answer from the server (the probe,
   // or any request) clears `offline`, and this notices.
@@ -836,7 +844,7 @@ export default function App() {
         ) : tab === "Profile" ? (
           <ProfileTab currentUser={currentUser!} onUserUpdate={setCurrentUser} logout={logout} />
         ) : tab === "Settings" ? (
-          <SettingsTab currentUser={currentUser!} />
+          <SettingsTab currentUser={currentUser!} onSaved={loadAppConfig} />
         ) : !detail ? (
           unkept ? (
             <div className="pad narrow">
@@ -860,8 +868,7 @@ export default function App() {
             llmReady={llmReady} generatePlan={generatePlan} theme={theme} />
         ) : tab === "Plan" ? (
           <PlanTab key={detail.trip.id} detail={detail} refresh={refresh} llmReady={llmReady}
-            generatePlan={generatePlan} reAdvise={reAdvise} planJob={planJob} busy={!!busy}
-            gmapsKey={appConfig?.google_maps_api_key || null} theme={theme} />
+            generatePlan={generatePlan} reAdvise={reAdvise} planJob={planJob} busy={!!busy} theme={theme} />
         ) : tab === "Todos" ? (
           <TodosTab detail={detail} refresh={refresh} />
         ) : tab === "Expenses" ? (

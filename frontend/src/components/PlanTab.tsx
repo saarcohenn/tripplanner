@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlarmClock, BedDouble, CalendarCheck, Car, CarTaxiFront, ChevronLeft, ChevronRight, CircleDot, Clock,
@@ -22,19 +22,13 @@ import ChangedElsewhere from "./ChangedElsewhere";
 import { DatePicker } from "./DateRangePicker";
 import DayAdvisor from "./DayAdvisor";
 import DayChat from "./DayChat";
-import type { DayStop } from "./DayMap";
-import ErrorBoundary from "./ErrorBoundary";
+import DayMap, { preloadDayMap, type DayStop } from "./DayMap";
 import PlaceInsightPanel from "./PlaceInsightPanel";
 import TimeField from "./TimeField";
 import TransportSurvey from "./TransportSurvey";
 import TripImportPanel from "./TripImportPanel";
-import { lazyPage, looksOffline } from "../lazyPage";
+import { looksOffline } from "../lazyPage";
 import { CATEGORY_COLORS } from "../mapColors";
-
-/** The day map brings the map libraries (about 62 kB gzipped). On a phone it starts closed, so
- *  its code downloads the first time it's opened, and Plan itself stays small. No reload key: a
- *  map file that fails must not reload the app from inside Plan, where an edit may be unsaved. */
-const DayMap = lazyPage(() => import("./DayMap"));
 
 /** Whether Plan opens with the day map showing: as last chosen, else wider than a phone layout. */
 function mapStartsOpen(): boolean {
@@ -45,45 +39,7 @@ function mapStartsOpen(): boolean {
 // This file runs before the trip has loaded, so a map that will be showing starts downloading
 // now, alongside the trip, instead of after Plan's first render. Not on a phone that knows it's
 // offline: the map can't draw without the network, so Plan says that instead (the day card).
-if (navigator.onLine !== false && mapStartsOpen()) DayMap.preload().catch(() => {});
-
-/**
- * The day map couldn't be shown. With a connection, that's one of two things:
- * - Its code didn't arrive (ChunkLoadError): the signal dropped as it was opened, or a deploy
- *   replaced the file. Nothing else would try again (a failed download stays failed until asked,
- *   lazyPage.tsx, and the map never reloads the app, where an edit may be unsaved), so this does:
- *   by itself when it's shown with a connection or the connection comes back, and on a tap. Only
- *   a download that worked starts the map over, and from then on it renders from the loaded code.
- * - The map crashed after its code had loaded. Trying again would only crash it again (a retry
- *   here once remounted it in a loop, about a hundred crashes a second), so it says so and stops.
- *   Another day gets one more try (resetKey, below), so it speaks of this day, and doesn't send
- *   anyone to reload: Plan opens on today, so a stop that breaks today's map breaks it again.
- */
-function MapNotLoaded({ error, onLoaded }: { error: Error; onLoaded: () => void }) {
-  const [trying, setTrying] = useState(false);
-  // ErrorBoundary re-renders this as the connection changes while the code is missing.
-  const offline = looksOffline();
-  const missing = error.name === "ChunkLoadError";
-  const retry = useCallback(() => {
-    setTrying(true);
-    DayMap.preload().then(onLoaded, () => setTrying(false));
-  }, [onLoaded]);
-  useEffect(() => { if (missing && !offline) retry(); }, [missing, offline, retry]);
-  if (offline) {
-    return <div className="day-map empty"><p className="hint icon-line"><MapPinOff size={14} /> The map needs a connection.</p></div>;
-  }
-  if (!missing) {
-    return <div className="day-map empty"><p className="hint icon-line"><MapPinOff size={14} /> The map couldn't be shown for this day.</p></div>;
-  }
-  return (
-    <div className="day-map empty">
-      <p className="hint icon-line">
-        <MapPinOff size={14} /> The map didn't load. If TripPlanner was just updated, reloading the app gets it.
-      </p>
-      <div className="row"><button onClick={retry} disabled={trying}>{trying ? "Trying…" : "Try again"}</button></div>
-    </div>
-  );
-}
+if (navigator.onLine !== false && mapStartsOpen()) preloadDayMap();
 
 const KIND_ICON: Record<string, typeof MapPin> = {
   visit: MapPin, meal: UtensilsCrossed, transit: TrainFront, rest: BedDouble,
@@ -120,7 +76,7 @@ function useNarrow(): boolean {
 }
 
 export default function PlanTab({
-  detail, refresh, llmReady, generatePlan, reAdvise, planJob, busy, gmapsKey, theme,
+  detail, refresh, llmReady, generatePlan, reAdvise, planJob, busy, theme,
 }: {
   detail: TripDetail;
   refresh: () => Promise<void>;
@@ -129,7 +85,6 @@ export default function PlanTab({
   reAdvise: () => Promise<void>;
   planJob: PlanJob | null;
   busy: boolean;
-  gmapsKey: string | null;
   theme: "light" | "dark";
 }) {
   const { trip, plan, legs, places, bookings } = detail;
@@ -211,8 +166,6 @@ export default function PlanTab({
     try { localStorage.setItem("planMap", next ? "open" : "closed"); } catch { /* private mode */ }
     return next;
   });
-  const [mapLoads, setMapLoads] = useState(0);
-  const mapLoaded = useCallback(() => setMapLoads((n) => n + 1), []);
   const [needKey, setNeedKey] = useState(false);
   const clock = useMinuteClock();
   const [surveyOpen, setSurveyOpen] = useState(false);
@@ -722,7 +675,7 @@ export default function PlanTab({
                 connection). Opening starts the map's download: a fresh attempt, if it failed before. */}
             <button className={`chip-toggle${showMap ? " active" : ""}`} aria-pressed={showMap}
               onClick={() => {
-                if (!showMap && stops.length && !looksOffline()) DayMap.preload().catch(() => {});
+                if (!showMap && stops.length && !looksOffline()) preloadDayMap();
                 setShowMap((v) => !v);
               }}><MapIcon size={13} /> Map</button>
             <button className={`chip-toggle${unavailable(ro)}`} aria-disabled={ro || undefined}
@@ -887,19 +840,11 @@ export default function PlanTab({
                 <p className="hint icon-line"><MapPinOff size={14} /> The map needs a connection.</p>
               </div>
             ) : (
-              // A map that can't load (offline, say) costs the map, not the day's plan. While its
-              // code downloads, an empty box the map's size holds the rows below in place. Once
-              // it has loaded after all, the boundary starts over (its key). Another day gets one
-              // more try (resetKey): a stop that crashed the map on one day doesn't hide it on all.
-              <ErrorBoundary key={mapLoads} resetKey={day.date} fallback={(error) => <MapNotLoaded error={error} onLoaded={mapLoaded} />}>
-                <Suspense fallback={<div className="day-map" aria-busy="true" />}>
-                  <DayMap
-                    stops={stops} gmapsKey={gmapsKey} theme={theme} fitKey={day.date}
-                    selectedKey={selected == null ? null : String(selected)}
-                    onSelect={(k) => { setSelected(Number(k)); setRail("place"); }}
-                  />
-                </Suspense>
-              </ErrorBoundary>
+              <DayMap
+                stops={stops} theme={theme} fitKey={day.date}
+                selectedKey={selected == null ? null : String(selected)}
+                onSelect={(k) => { setSelected(Number(k)); setRail("place"); }}
+              />
             ))}
 
             <ul className="items plan-items">

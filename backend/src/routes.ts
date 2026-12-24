@@ -822,7 +822,7 @@ api.get("/trips/:id/events", (req: any, res) => {
   }
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
-    "Cache-Control": "no-cache, no-transform",
+    "Cache-Control": "no-cache, no-transform", // no-transform: or compress.ts holds the events back
     Connection: "keep-alive",
     "X-Accel-Buffering": "no", // hint reverse proxies (nginx et al.) not to buffer this stream
   });
