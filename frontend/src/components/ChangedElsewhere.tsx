@@ -1,6 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import { fmtDayLabel } from "../plan";
 import type { DayParts } from "../planMerge";
+import { Said } from "./OfflineBanner";
 
 /**
  * A day changed here and somewhere else at once, in the same part of it. The other version is the
@@ -16,13 +17,13 @@ export default function ChangedElsewhere({ date, other, onOpen, onChoose }: {
 }) {
   const label = fmtDayLabel(date) || "A day"; // a trip without dates can have days without a name
   return (
-    <div className="alert" role="status">
+    <div className="alert">
       <div className="icon-line">
         <TriangleAlert size={13} />
-        <span className="grow">
+        <Said>
           {onOpen ? <button className="alert-date" onClick={onOpen}>{label}</button> : <strong>{label}</strong>} was
           also changed somewhere else while you were editing it. Your version isn't saved until you choose.
-        </span>
+        </Said>
       </div>
       <details>
         <summary>See the other version</summary>

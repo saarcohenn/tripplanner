@@ -2,6 +2,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { MapPinOff } from "lucide-react";
 import { looksOffline, type LazyPage } from "../lazyPage";
 import { useMapLibrary, whenMapLibrary, type MapLibrary } from "../mapLibrary";
+import { reloadApp } from "../planStore";
 import ErrorBoundary from "./ErrorBoundary";
 
 /** The same map drawn with each library, each in the library's own file. */
@@ -71,7 +72,10 @@ function MapNotLoaded({ error, part, box, crashed, onLoaded }: {
           : crashed}
       </p>
       {missing && !offline && (
-        <div className="row"><button onClick={retry} disabled={trying}>{trying ? "Trying…" : "Try again"}</button></div>
+        <div className="row">
+          <button onClick={retry} disabled={trying}>{trying ? "Trying…" : "Try again"}</button>
+          <button onClick={reloadApp}>Reload</button>
+        </div>
       )}
     </div>
   );

@@ -9,7 +9,8 @@ export type ReadOpts = {
   boot?: boolean;
   /**
    * Nobody is waiting on it (the notifications poll, a day's chat history, exchange rates): its
-   * failing doesn't put the whole app in the offline state, which would lock the page in use.
+   * failing doesn't put the whole app in the offline state, which would lock the page in use. The
+   * copy is no answer to it: what's on screen is newer.
    */
   background?: boolean;
   /** What this read puts on screen (the open trip, the trip list): from the copy, the notice dates it. */
@@ -20,6 +21,8 @@ export type ReadOpts = {
    * app back offline over the live trip on screen. The request still goes through the worker.
    */
   abandoned?: () => boolean;
+  /** Aborted, it counts as no answer. */
+  signal?: AbortSignal;
 };
 
 /**
@@ -30,8 +33,6 @@ export type Read<T> = { data: T; savedAt: number | null; replayed?: boolean };
 export type SendOpts = ReadOpts & {
   /** What `add` goes by. */
   key?: string;
-  /** Aborted, it counts as no answer. */
-  signal?: AbortSignal;
   /** Let it finish when the app is closed under it (a plan's save). Ignored when it's too big for that. */
   keepalive?: boolean;
 };
@@ -100,6 +101,8 @@ async function http<T>(method: string, url: string, body?: unknown, opts: SendOp
   const savedAt = res.headers.has("x-tp-copy") ? Date.parse(res.headers.get("x-tp-saved-at") || "") || 0 : null;
   if (opts.abandoned?.()) {
     // Let go of (see ReadOpts.abandoned): what the app knows about the connection stays as it is.
+  } else if (savedAt != null && opts.background) {
+    throw unreachable(why);
   } else if (savedAt != null) {
     connection.copy(savedAt, opts.shows, why);
     // The copy stood in for a start-up read that failed or crawled. If TripPlanner answers its
@@ -121,6 +124,29 @@ async function http<T>(method: string, url: string, body?: unknown, opts: SendOp
   // what else it said (a plan's save made on an older version gets the newer one back).
   if (!res.ok) throw Object.assign(new Error((data as any).error || `${method} ${url} failed (${res.status})`), { status: res.status, body: data });
   return { data: data as T, savedAt, replayed: res.headers.has("idempotency-replayed") };
+}
+
+/**
+ * A read nobody asked for: after a save, back from the background, when somebody else saved or the AI is
+ * done. The first one after a phone wakes is often lost, and taken for "Offline" that locked the page in
+ * use for 20 s. So it's given a moment, and then TripPlanner is asked whether it's there. If it is, the
+ * read goes once more; if not, that is what tells the app. A read that hangs is given up, since the next
+ * ones may be waiting for it.
+ */
+export async function quietly<T>(read: (opts: ReadOpts) => Promise<T>): Promise<T> {
+  const within = async (ms: number) => {
+    const stop = new AbortController();
+    const timer = window.setTimeout(() => stop.abort(), ms);
+    try { return await read({ background: true, signal: stop.signal }); } finally { window.clearTimeout(timer); }
+  };
+  try {
+    return await within(15_000);
+  } catch (e) {
+    if (!(e instanceof OfflineError)) throw e;
+    await new Promise((r) => window.setTimeout(r, 3000));
+    if (await probeServer()) return within(60_000);
+    throw e;
+  }
 }
 
 /**

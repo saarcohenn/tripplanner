@@ -24,6 +24,7 @@ import DayAdvisor from "./DayAdvisor";
 import DayChat from "./DayChat";
 import DayMap, { preloadDayMap, type DayStop } from "./DayMap";
 import Modal from "./Modal";
+import { Said } from "./OfflineBanner";
 import PlaceInsightPanel from "./PlaceInsightPanel";
 import TimeField from "./TimeField";
 import TransportSurvey from "./TransportSurvey";
@@ -690,20 +691,21 @@ export default function PlanTab({
           </div>
         </div>
         {needKey && !llmReady && (
-          <div className="alert small icon-line" role="status">
-            <Info size={13} /> Regenerating needs an LLM key. Add one in Profile → LLM connection, or keep editing this plan by hand.
+          <div className="alert small icon-line">
+            <Info size={13} />
+            <Said>Regenerating needs an LLM key. Add one in Profile → LLM connection, or keep editing this plan by hand.</Said>
           </div>
         )}
 
         {/* An edit made as the connection dropped stays on screen, and goes out by itself once it's back. */}
         {saveError && (
-          <div className="alert icon-line" role="status">
+          <div className="alert icon-line">
             <TriangleAlert size={13} />
-            <span className="grow">
+            <Said>
               {saveError.offline
                 ? "Your last change isn't saved yet. It will be once TripPlanner can be reached, so keep the app open."
                 : `Couldn't save: ${saveError.message}`}
-            </span>
+            </Said>
             {saveError.refused
               ? <button className="inline" onClick={() => store.discard()}>Show the saved plan</button>
               : !ro && <button className="inline" onClick={() => void store.save()}>Try again</button>}

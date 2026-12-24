@@ -29,6 +29,8 @@ const LET_GO_MS = 400;
 /** A save that hangs keeps the next ones waiting. Given up after this long, then twice, three and
  *  four times as long, since a big plan on one bar may really need it. */
 const GIVE_UP_MS = 30_000;
+/** Somebody else's version that couldn't be read is asked for again after this long. */
+const ASK_AGAIN_MS = 20_000;
 
 const mark = (row: PlanMark | null): PlanMark | null => (row ? { id: row.id, revision: row.revision } : null);
 /** A new plan is a new row, an edit a higher revision of the same one. */
@@ -45,8 +47,9 @@ function parse(row: PlanRow | null): PlanDoc | null {
   }
 }
 
-/** What App does for the stores: read a trip again, after a save or when somebody else made one. */
-let reread: (tripId: number, saved: boolean) => Promise<unknown> = async () => {}; // false: not the live trip
+/** What App does for the stores: read a trip again, after a save or when somebody else made one.
+ *  It fails when no answer came, twice (quietly in api.ts). */
+let reread: (tripId: number, saved: boolean) => Promise<unknown> = async () => {};
 
 class PlanStore {
   view: PlanView = { doc: null, status: "idle", error: null, held: {} };
@@ -71,6 +74,7 @@ class PlanStore {
   private heard: PlanMark | null = null;
   private asked: PlanMark | null = null;
   private reading = false;
+  private ask = 0;
   private closed = false;
 
   constructor(private tripId: number) {}
@@ -134,14 +138,15 @@ class PlanStore {
     if (!older(have, this.heard) || !older(this.asked, this.heard)) return;
     this.asked = this.heard;
     this.reading = true;
-    void reread(this.tripId, false).catch(() => false).then((live) => {
+    window.clearTimeout(this.ask);
+    reread(this.tripId, false).then(() => {
       this.reading = false;
-      if (live !== false) return this.follow(); // saved again while this was reading
-      if (!connection.get().offline) { this.asked = null; return; } // an error of TripPlanner's own
-      // Lost, or answered from the copy: the app is read-only now, in the middle of whatever is being
-      // typed. If only this read went wrong, asking at once ends that, not the next try in 20 s. The
-      // app then reads the trip again itself, so this one doesn't: they could keep each other going.
-      void probeServer();
+      this.follow(); // saved again while this was reading
+    }, () => {
+      this.reading = false;
+      this.asked = null;
+      // Offline by then, App reads the trip itself once it's back.
+      this.ask = window.setTimeout(() => { if (!connection.get().offline) this.follow(); }, ASK_AGAIN_MS);
     });
   }
 
@@ -295,6 +300,7 @@ class PlanStore {
     window.clearTimeout(this.timer);
     window.clearTimeout(this.retry);
     window.clearTimeout(this.letGo);
+    window.clearTimeout(this.ask);
   }
 }
 
@@ -331,9 +337,10 @@ export const plans = {
   },
 };
 
-/** Every Reload button: a change to the plan that isn't saved goes with the page, so that is said first. */
-export function reloadApp() {
-  if (!plans.unsaved()
+/** Every Reload button. A change to the plan would go with the page, so it's saved first, and if that
+ *  can't be done, that is said. */
+export async function reloadApp() {
+  if (await plans.settled()
     || window.confirm("Your last change to the plan isn't saved yet, and reloading loses it. Reload anyway?")) window.location.reload();
 }
 

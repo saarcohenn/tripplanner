@@ -3,7 +3,7 @@ import {
   ArrowLeft, Bell, CalendarDays, CloudOff, Compass, Ellipsis, Hourglass, House, LogOut, MapPin, Moon, Plus, Sun,
   Trash2, TriangleAlert, Wallet, X,
 } from "lucide-react";
-import { api, onUnauthorized, type ReadOpts } from "./api";
+import { api, onUnauthorized, quietly, type ReadOpts } from "./api";
 import { clearOfflineCopy, connection, OfflineError, probeServer, readOnly, useConnection } from "./connection";
 import { useDialog, useEscape } from "./popups";
 import { planStore, plans, usePlan } from "./planStore";
@@ -263,6 +263,7 @@ export default function App() {
       return savedAt == null;
     } catch (e) {
       if (dropped()) return null;
+      if (opts?.background && e instanceof OfflineError) throw e; // nobody asked: the screen stays as it is
       // Never another trip's details under this one's name (one switched to offline, not kept).
       setDetail((d) => (d && d.trip.id !== selectedId ? null : d));
       if (e instanceof OfflineError) {
@@ -349,13 +350,33 @@ export default function App() {
     await Promise.all([loadTrips(), loadDetail()]);
   }, [loadTrips, loadDetail]);
 
+  /** The same when nobody asked for it, so losing it doesn't lock the page in use. */
+  const refreshQuietly = useCallback(
+    () => quietly((opts) => Promise.all([loadTrips(opts), loadDetail(opts)])),
+    [loadTrips, loadDetail],
+  );
+
   // Plan saves outlive the page they were made on (planStore.ts), so reading the trip again after
   // one happens here. A trip left meanwhile is read only for its copy, kept for the road.
   useLayoutEffect(() => {
     plans.onReread((tripId, saved) => (
-      tripId !== pickedRef.current ? api.get(`/trips/${tripId}`, { background: true }) : saved ? refresh() : loadDetail()
+      tripId !== pickedRef.current ? api.get(`/trips/${tripId}`, { background: true }) : saved ? refreshQuietly() : quietly(loadDetail)
     ));
-  }, [refresh, loadDetail]);
+  }, [refreshQuietly, loadDetail]);
+
+  // A change TripPlanner itself turned down. Most save handlers don't catch their own errors, so somebody
+  // with view-only access, or on something just deleted, was told nothing and took it for saved. (One
+  // that never reached TripPlanner is the offline notice's: main.tsx.)
+  useEffect(() => {
+    const refused = ({ reason }: PromiseRejectionEvent) => {
+      const { status, message } = (reason ?? {}) as { status?: number; message?: string };
+      if (!status || status === 401) return; // a crash, or the session ended: each has its own way
+      setError(message === "not found" ? "That was deleted in the meantime, so nothing was saved." : message || "That wasn't saved.");
+      if (status === 403 || status === 404) loadDetail().catch(() => {}); // what's still there, and still yours
+    };
+    window.addEventListener("unhandledrejection", refused);
+    return () => window.removeEventListener("unhandledrejection", refused);
+  }, [loadDetail]);
 
   // Set when the sign-in check failed for want of a connection (and with no copy to open instead).
   const bootFailedOffline = useRef(false);
@@ -432,7 +453,10 @@ export default function App() {
   const catching = useRef<Promise<void> | null>(null);
   const catchUp = useCallback((): Promise<void> => {
     if (catching.current) return catching.current;
-    const run = (async () => {
+    // One read that never gets its answer held up every later try, and with them all editing: after 15 s
+    // the next try starts afresh. This one still counts if it comes through after all.
+    const longEnough = new Promise<void>((r) => window.setTimeout(r, 15_000));
+    const run = Promise.race([longEnough, (async () => {
       if (authState === "ready") {
         const [me, tripsLive, tripLive] = await Promise.all([
           api.read<{ user: User | null }>("/auth/me"), loadTrips(), loadDetail(),
@@ -454,7 +478,7 @@ export default function App() {
       } else if (authState === "loggedOut" && bootFailedOffline.current) {
         await checkSession();
       }
-    })().catch(() => { /* not back yet, or the server erred: the next try */ })
+    })()]).catch(() => { /* not back yet, or the server erred: the next try */ })
       .finally(() => { catching.current = null; });
     catching.current = run;
     return run;
@@ -500,11 +524,11 @@ export default function App() {
       if (document.visibilityState === "hidden") { hiddenAt.current = Date.now(); return; }
       const gone = hiddenAt.current == null ? 0 : Date.now() - hiddenAt.current;
       hiddenAt.current = null;
-      if (gone >= 30_000 && !readOnly(connection.get())) refresh().catch(() => {}); // away: retryNow above does it
+      if (gone >= 30_000 && !readOnly(connection.get())) refreshQuietly().catch(() => {}); // away: retryNow above does it
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [authState, refresh]);
+  }, [authState, refreshQuietly]);
 
   // Once the first screen has its data, and only with signal (never on an offline launch):
   // download the pages the phone needs offline and the likely next ones, and have the worker
@@ -562,30 +586,46 @@ export default function App() {
     setPlanJob(null);
     handledJobRef.current = null;
     if (selectedId == null) return;
-    let es: EventSource;
+    let es: EventSource | undefined;
     let again = 0;
     const listen = () => {
-      es = new EventSource(`/api/trips/${selectedId}/events`);
-      es.addEventListener("job", (ev: MessageEvent) => {
+      const stream = (es = new EventSource(`/api/trips/${selectedId}/events`));
+      stream.addEventListener("job", (ev: MessageEvent) => {
         const job: PlanJob | null = ev.data ? JSON.parse(ev.data) : null;
         setPlanJob(job);
         if (!job) return;
         const key = `${job.id}:${job.status}`;
         if (handledJobRef.current === key) return;
         handledJobRef.current = key;
-        if (job.status === "done") void loadDetail();
+        // A new plan is read like somebody else's save: asked for again until it's here. A new review
+        // comes with the plan it's about.
+        if (job.status === "done" && job.kind === "plan") planStore(selectedId).announced({ id: job.plan_id!, revision: 1 });
+        else if (job.status === "done") void quietly(loadDetail).catch(() => {});
         else if (job.status === "error") setError(job.error || "Generation failed.");
       });
       // Somebody saved the plan (or did while this phone wasn't connected).
-      es.addEventListener("plan", (ev: MessageEvent) => planStore(selectedId).announced(JSON.parse(ev.data)));
+      stream.addEventListener("plan", (ev: MessageEvent) => planStore(selectedId).announced(JSON.parse(ev.data)));
       // The browser reconnects a dropped stream by itself, but gives up for good on any answer that
       // isn't one: a proxy's 502 while the server restarts. "Generating…" then never ended.
-      es.onerror = () => {
-        if (es.readyState === EventSource.CLOSED) again = window.setTimeout(listen, 20_000);
+      stream.onerror = () => {
+        if (stream.readyState === EventSource.CLOSED) again = window.setTimeout(listen, 20_000);
       };
     };
-    listen();
-    return () => { window.clearTimeout(again); es.close(); };
+    // Only while the page is looked at (it's told where things stand on connecting): over plain http a
+    // browser opens six connections to one address, and six tabs holding one each left none to load or
+    // save anything with.
+    const follow = () => {
+      window.clearTimeout(again);
+      es?.close();
+      if (document.visibilityState !== "hidden") listen();
+    };
+    follow();
+    document.addEventListener("visibilitychange", follow);
+    return () => {
+      document.removeEventListener("visibilitychange", follow);
+      window.clearTimeout(again);
+      es?.close();
+    };
   }, [selectedId, loadDetail]);
 
   const busy = planJob?.status !== "running" ? null

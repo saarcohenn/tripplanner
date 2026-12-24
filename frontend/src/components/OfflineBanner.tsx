@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Check, CloudOff, RefreshCw } from "lucide-react";
 import { relativeTime, useMinuteClock } from "../clock";
 import { blocker, useConnection, type Blocker } from "../connection";
@@ -81,6 +81,17 @@ function useSpeak(): boolean {
     return () => window.clearTimeout(t);
   }, []);
   return speak;
+}
+
+/** What a notice says when it appears, announced the same way: only the sentence, not the buttons beside
+    it. Its place is kept until then, so what's under it moves once. */
+export function Said({ children }: { children: ReactNode }) {
+  const speak = useSpeak();
+  return (
+    <span className="grow" role="status">
+      {speak ? children : <span aria-hidden="true" style={{ visibility: "hidden" }}>{children}</span>}
+    </span>
+  );
 }
 
 /**

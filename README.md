@@ -119,10 +119,11 @@ copy of the trip saved the last time you had signal, read-only, with a notice sa
 it is. Editing, and the pages that need the server, come back once it answers again. The copy
 lives only on that phone, and logging out or another account logging in deletes it.
 
-With signal but no answer from TripPlanner, the notice says what is in the way instead of
+When something else answers in TripPlanner's place, the notice says what is in the way instead of
 "Offline": **Server down** (a proxy's error page while the server restarts), or **Blocked**, with
 what to do about it: reload to see a sign-in page, or clear this site's data when the server
-refuses its cookies, which signs you out.
+refuses its cookies, which signs you out. A server that is off with nothing in front of it also
+reads "Offline".
 
 If an installed copy ever seems stuck on an old version after an update, open
 `https://<your-host>/?reset`: it drops both caches, the app's files and the trip copy, and

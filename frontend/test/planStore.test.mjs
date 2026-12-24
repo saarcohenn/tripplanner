@@ -199,14 +199,27 @@ test("somebody else's save is read once, and not while the cursor is in that par
   assert.equal(reads, 3, "asked once, not round and round");
 });
 
-test("somebody else saved, and reading it brought the copy: the health check is asked at once, and once", async () => {
+test("somebody else saved, and it couldn't be read: asked for again in a while, by App once it's offline", async () => {
   const s = open();
-  // What App and api.ts do with an answer from the copy: it's older, and the app is read-only now.
-  plans.onReread(async (id) => { reads++; connection.copy(1, "trip", 502); planStore(id).adopt({ ...row, revision: 1 }); return false; });
+  const read = async (id) => { reads++; planStore(id).adopt(row); };
+  const lost = async () => { reads++; throw new Error("no answer"); };
+  plans.onReread(lost);
   theySave(2, { summary: "theirs" });
   s.announced({ id: row.id, revision: row.revision });
-  await pass(30_000);
-  assert.deepEqual([reads, asked, connection.get().offline], [1, 1, false]);
+  await pass(19_000);
+  assert.equal(reads, 1, "not round and round");
+  await pass(20_000);
+  assert.deepEqual([reads, said(s)[1]], [2, "Day 2"]);
+  connection.unreachable(null);
+  await pass(60_000);
+  assert.equal(reads, 2, "offline, that's up to App");
+  connection.live();
+  s.announced({ id: row.id, revision: row.revision });
+  plans.onReread(read);
+  await pass(21_000);
+  assert.deepEqual([reads, said(s)[1]], [4, "theirs"]);
+  await pass(60_000);
+  assert.equal(reads, 4);
 });
 
 test("no longer allowed to edit: said once, never sent again, and one tap back to the saved plan", async () => {

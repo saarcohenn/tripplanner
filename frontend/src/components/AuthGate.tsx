@@ -3,6 +3,7 @@ import { CloudOff, Compass } from "lucide-react";
 import { api } from "../api";
 import { blocker, OfflineError, useConnection, type Blocker } from "../connection";
 import type { User } from "../types";
+import { Said } from "./OfflineBanner";
 
 /** Why nobody can log in right now (see blocker() in connection.ts). */
 const WHY: Record<Blocker, string> = {
@@ -108,9 +109,9 @@ export default function AuthGate({ onLogin }: { onLogin: (user: User) => void })
           />
         </label>
         {error && <div className="alert">{error}</div>}
-        {offlineNote && (
-          <p className="hint icon-line" role="status">
-            <CloudOff size={14} aria-hidden="true" /> {offlineNote}
+        {offlineNote && conn.offline && (
+          <p className="hint icon-line">
+            <CloudOff size={14} aria-hidden="true" /> <Said>{offlineNote}</Said>
           </p>
         )}
         {notice && <p className="hint">{notice}</p>}
