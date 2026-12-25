@@ -6,8 +6,8 @@ import { useSyncExternalStore } from "react";
 import { api } from "./api";
 import { connection, OfflineError, probeServer, readOnly } from "./connection";
 import { ensureDayIds } from "./plan";
-import { heldAfter, mergePlans, same, withHeld, type Held, type InHand } from "./planMerge";
-import type { ChatMessage, ChatProposal, PlanDoc, PlanRow } from "./types";
+import { answer, heldAfter, mergePlans, same, withHeld, type Held, type InHand } from "./planMerge";
+import type { ChatMessage, ChatProposal, PlanDay, PlanDoc, PlanRow } from "./types";
 
 /** Which version of a plan something is about. `revision` is missing on a copy an older release kept. */
 export type PlanMark = { id: number; revision?: number };
@@ -17,10 +17,12 @@ export type DayTalk = {
   messages?: ChatMessage[];
   working?: boolean;
   proposal?: ChatProposal | null;
+  /** The day as it was when it was asked about: what's changed in it since isn't replaced unseen. */
+  on?: PlanDay;
   searched?: string[];
   error?: string | null;
-  /** A message that didn't get through, to go back in the box. */
-  unsent?: string;
+  /** What is in the box, a message that didn't get through included. */
+  draft?: string;
 };
 
 export type PlanView = {
@@ -63,6 +65,10 @@ function parse(row: PlanRow | null): PlanDoc | null {
 /** What App does for the stores: read a trip again, after a save or when somebody else made one.
  *  It fails when no answer came, twice (quietly in api.ts). */
 let reread: (tripId: number, saved: boolean) => Promise<unknown> = async () => {};
+
+/** This app and which of its saves: the plan keeps the last one of each app (PUT /plan). */
+const APP = Math.random().toString(36).slice(2, 10);
+let nth = 0;
 
 class PlanStore {
   view: PlanView = { doc: null, status: "idle", error: null, held: {}, chats: {} };
@@ -193,9 +199,8 @@ class PlanStore {
   /** The choice on a day two people changed: this one goes out over theirs, or theirs comes in. */
   choose(dayId: string, whose: "mine" | "theirs") {
     const { doc, held } = this.view;
-    const { [dayId]: theirs, ...rest } = held;
-    if (!doc || !theirs) return;
-    this.set({ doc: whose === "theirs" ? withHeld(doc, { [dayId]: theirs }) : doc, held: rest });
+    if (!doc || !held[dayId]) return;
+    this.set(answer({ doc, held }, dayId, whose));
     void this.save();
   }
 
@@ -241,9 +246,17 @@ class PlanStore {
     let stuck = 0;
     while (this.again && !this.closed) {
       this.again = false;
+      // What somebody else saved, held back while the cursor is in a field. Made on the version before
+      // it, this save would only be refused, and an app that is being closed can't put the two together
+      // any more. (With nothing to save, it goes on waiting for the cursor to leave.)
+      if (this.later && this.base && this.unsaved() && older(this.base.mark, mark(this.later.row))) {
+        const { row } = this.later;
+        this.later = null;
+        this.take(row);
+      }
       const { doc, held } = this.view;
       if (!this.base || !doc || !this.unsaved()) break;
-      const now = this.sent ?? { plan: withHeld(doc, held), save: Math.random().toString(36).slice(2, 10) };
+      const now = this.sent ?? { plan: withHeld(doc, held), save: `${APP}-${++nth}` };
       this.set({ status: "saving", error: null });
       const out = (this.out = new AbortController());
       const giveUp = window.setTimeout(() => out.abort(), Math.min(this.lost + 1, 4) * GIVE_UP_MS);

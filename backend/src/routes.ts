@@ -474,7 +474,10 @@ api.post("/trips/:id/generate-plan", wrap(async (req, res) => {
   // `auto`: no one asked, an app with auto-replan on saw that the trip had changed. One that just woke
   // up may not have heard yet that somebody edited the plan by hand, and that one is never replaced
   // unasked.
-  if (req.body?.auto === true && latestPlan(tripId)?.mode === "manual") return void res.json(null);
+  // Nor is one that somebody else has already made for the trip as it is now.
+  const latest = latestPlan(tripId);
+  if (req.body?.auto === true && latest
+    && (latest.mode === "manual" || latest.plan_version >= (b.trip as any).plan_version)) return void res.json(null);
   const user = req.user;
   const cfg = loadLlmConfig(user);
 
@@ -559,7 +562,9 @@ api.put("/trips/:id/plan", wrap((req, res) => {
   const json = JSON.stringify(withDayIds(req.body.plan));
   const { save } = req.body;
   const named = typeof save === "string" && /^[\w-]{1,40}$/.test(save) ? [save] : [];
-  const saves = [...(existing?.saves || "").split(" "), ...named].slice(-100).join(" ").trim();
+  // The last save of each app (what's before the "-"): it has one on the road at a time, and never asks about an earlier one.
+  const app = named[0]?.split("-")[0];
+  const saves = [...(existing?.saves || "").split(" ").filter((n: string) => n.split("-")[0] !== app), ...named].slice(-100).join(" ").trim();
   if (existing) {
     db.prepare(
       `UPDATE plans SET plan_json = ?, mode = ?, plan_version = ?, edited_at = datetime('now'), revision = revision + 1, saves = ? WHERE id = ?`

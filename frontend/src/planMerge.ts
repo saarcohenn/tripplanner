@@ -59,14 +59,23 @@ function lineUp(base: PlanDoc | null, mine: PlanDoc, theirs: PlanDoc): Trio[] {
   return [...out, ...ours];
 }
 
-/** The stops of `a` that `b` hasn't got, one for one. A stop that is moved gets a new time, so that doesn't count. */
-function minus(a: PlanItem[] = [], b: PlanItem[] = []): PlanItem[] {
+/** What a stop is known by, however it's changed: its booking, its place, else its title. */
+const stopKey = (it: PlanItem) => (it.booking_id != null ? `b${it.booking_id}` : it.place_id != null ? `p${it.place_id}` : it.title);
+
+/**
+ * The stops of `a` that `b` hasn't got, one for one. A stop that is moved gets a new time, so that
+ * doesn't count, and with `changed` nor does anything else about it. Of several with one name, the
+ * ones most alike belong together: they are paired off first.
+ */
+function minus(a: PlanItem[] = [], b: PlanItem[] = [], changed = false): PlanItem[] {
   const rest = [...b];
-  return a.filter((it) => {
-    const i = rest.findIndex((x) => same({ ...x, time: "" }, { ...it, time: "" }));
+  const pairOff = (items: PlanItem[], alike: (x: PlanItem, y: PlanItem) => boolean) => items.filter((it) => {
+    const i = rest.findIndex((x) => alike(x, it));
     if (i >= 0) rest.splice(i, 1);
     return i < 0;
   });
+  const left = pairOff(pairOff(a, same), (x, y) => same({ ...x, time: "" }, { ...y, time: "" }));
+  return changed ? pairOff(left, (x, y) => stopKey(x) === stopKey(y)) : left;
 }
 
 /**
@@ -75,14 +84,14 @@ function minus(a: PlanItem[] = [], b: PlanItem[] = []): PlanItem[] {
  * choice: whichever version was picked, the stop could end up on neither day, or on both.
  */
 function withMoves(own: PlanItem[] | undefined, here: Trio, by: "mine" | "theirs", trios: Trio[], typing = false): PlanItem[] {
-  const came = (t: Trio) => minus(t[by]?.items, t.was?.items);
-  const went = (t: Trio) => minus(t.was?.items, t[by]?.items);
-  const both = (a: PlanItem[], b: PlanItem[]) => minus(a, minus(a, b));
+  const came = (t: Trio) => minus(t[by]?.items, t.was?.items, true);
+  const went = (t: Trio) => minus(t.was?.items, t[by]?.items, true);
+  const both = (a: PlanItem[], b: PlanItem[]) => minus(a, minus(a, b, true));
   const others = trios.filter((t) => t !== here);
   const movedIn = both(came(here), others.flatMap(went));
   const movedOut = both(went(here), others.flatMap(came));
   // With the cursor in this list nothing is taken out of it: the next letter would land in another stop.
-  return [...(typing ? own ?? [] : minus(own, movedOut)), ...minus(movedIn, minus(own, here.was?.items))];
+  return [...(typing ? own ?? [] : minus(own, movedOut)), ...minus(movedIn, minus(own, here.was?.items, true), true)];
 }
 
 /** What waits for a choice, after an edit here: a stop moved into or out of such a day is moved in both versions. */
@@ -94,10 +103,50 @@ export function heldAfter(held: Held, was: PlanDoc, now: PlanDoc): Held {
   }));
 }
 
+export type Merged = { doc: PlanDoc; held: Held };
+
+/**
+ * A stop that was in both versions stays in both. With two days waiting it can be on one of them in mine and on
+ * the other in theirs, and then "mine" for the one and "theirs" for the other would leave it on neither. So when a
+ * version has lost it, it's put on the waiting day where the other version still has it. After somebody else's
+ * save only my version is mended like that: what they took off, they meant to. Of a stop my version has several
+ * times ("Rest" on most days) nobody can say which one is missing, so those are left alone.
+ */
+function keepStops(was: Merged, now: Merged, inBoth: boolean): Merged {
+  const keys = (doc: PlanDoc) => doc.days.flatMap((d) => d.items ?? []).map(stopKey);
+  const saved = ({ doc, held }: Merged) => keys(withHeld(doc, held));
+  const [mineWas, otherWas, mineNow, otherNow] = [keys(was.doc), saved(was), keys(now.doc), saved(now)];
+  const missing = (from: string[]) => (it: PlanItem) => {
+    const key = stopKey(it);
+    if (from.includes(key) || !otherWas.includes(key) || mineWas.filter((k) => k === key).length !== 1) return false;
+    from.push(key); // once is enough
+    return true;
+  };
+  const held = { ...now.held };
+  const days = now.doc.days.map((d) => {
+    const { items: other, ...rest } = held[d.id] ?? {};
+    if (!other) return d;
+    const mine = d.items ?? [];
+    const toMine = other.filter(missing(mineNow));
+    const toOther = inBoth ? mine.filter(missing(otherNow)) : [];
+    if (!toMine.length && !toOther.length) return d;
+    const [items, others] = [[...mine, ...toMine], [...other, ...toOther]];
+    if (!same(items, others)) held[d.id] = { ...rest, items: others };
+    else if (Object.keys(rest).length) held[d.id] = rest;
+    else delete held[d.id];
+    return { ...d, items };
+  });
+  return { doc: { ...now.doc, days }, held };
+}
+
+/** The choice on a day that waits: mine stays, or theirs comes in. */
+export function answer({ doc, held }: Merged, dayId: string, whose: "mine" | "theirs"): Merged {
+  const { [dayId]: theirs, ...rest } = held;
+  return keepStops({ doc, held }, { doc: whose === "theirs" ? withHeld(doc, { [dayId]: theirs }) : doc, held: rest }, true);
+}
+
 /** Where the cursor is, or which day's stop is being dragged. */
 export type InHand = { dayId: string; part: "summary" | "items" };
-
-export type Merged = { doc: PlanDoc; held: Held };
 
 /**
  * `mine` and `theirs`, both made from `base`, as one plan. A day, or a part of one, that only one
@@ -119,7 +168,10 @@ export function mergePlans(
   const days: PlanDay[] = [];
 
   const trios = lineUp(base, mine, theirs);
-  for (const here of trios) {
+  // The same with my days as they were saved. What I moved is told by these: on a day that waits for a choice,
+  // the list on my screen never was saved, and a stop of theirs that it lacks isn't one I took away.
+  const saves = lineUp(base, withHeld(mine, held), theirs);
+  for (const [i, here] of trios.entries()) {
     const { was, mine: m, theirs: t } = here;
     if (!m || !t) {
       // On one side only. Added there, or changed there and dropped by the other: kept. Dropped by
@@ -141,7 +193,7 @@ export function mergePlans(
     const hold = (f: string) => {
       const stops = f === "items";
       day[f] = stops ? withMoves(m.items, here, "theirs", trios, typing(f)) : mineF[f];
-      const other = stops ? withMoves(t.items, here, "mine", trios) : theirsF[f];
+      const other = stops ? withMoves(t.items, saves[i], "mine", saves) : theirsF[f];
       if (!same(day[f], other)) (nowHeld[t.id] ??= {})[f as "summary"] = other as string;
     };
     for (const f of new Set([...Object.keys(before), ...Object.keys(mineF), ...Object.keys(theirsF)])) {
@@ -158,7 +210,8 @@ export function mergePlans(
     days.push(day as unknown as PlanDay);
   }
 
-  return { doc: { ...mergeRest(base, mine, theirs), days: settleDates(days, theirs, moved) }, held: nowHeld };
+  const now = { doc: { ...mergeRest(base, mine, theirs), days: settleDates(days, theirs, moved) }, held: nowHeld } as Merged;
+  return keepStops({ doc: mine, held }, now, false);
 }
 
 /** The plan's own fields besides its days (the notes): the side that changed one, else theirs. */

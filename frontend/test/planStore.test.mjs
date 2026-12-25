@@ -38,9 +38,11 @@ const stored = () => JSON.parse(row.plan_json).days.map((d) => d.summary);
 function save({ plan, base, mode, save }, { versions = true } = {}) {
   puts.push(plan.days[0].summary);
   if (versions && (base?.id !== row.id || base?.revision !== row.revision)) return answer(409, { error: "changed", plan: row });
-  row = { ...row, mode, plan_json: JSON.stringify(plan), ...(versions ? { revision: row.revision + 1, saves: `${row.saves ?? ""} ${save}` } : {}) };
+  row = { ...row, mode, plan_json: JSON.stringify(plan), ...(versions ? { revision: row.revision + 1, saves: [...others(save), save].join(" ") } : {}) };
   return answer(200, row);
 }
+/** The names of other apps' saves: of each app only the last one is kept. */
+const others = (save) => (row.saves ?? "").split(" ").filter((n) => n && n.split("-")[0] !== save.split("-")[0]);
 const theySave = (n, patch) => { row = { ...row, revision: row.revision + 1, plan_json: JSON.stringify(change(JSON.parse(row.plan_json), n, patch)) }; };
 globalThis.fetch = async (url, init) => {
   if (String(url).endsWith("/health")) { asked++; return answer(200, { ok: true }); }
@@ -78,6 +80,7 @@ test("quick edits on a slow line: one save at a time, in order, and the last one
   assert.equal(s.view.status, "saving");
   await pass(8000);
   assert.deepEqual([puts, most, stored()[0], s.view.status, reads], [["a", "abc"], 1, "abc", "saved", 1]);
+  assert.match(row.saves, /^\w+-\d+$/, "known by app and number, so the plan needs to keep only the last one");
 });
 
 test("a plan edited by hand is only replaced when asked to, also with auto re-planning on", async () => {
@@ -98,6 +101,33 @@ test("the app is put away or closed right after a change: it goes at once, and m
     document.visibilityState = "visible";
     assert.deepEqual([puts, kept, stored()[0]], [["last words"], true, "last words"]);
   }
+});
+
+test("closed right after typing, with somebody else's save waiting for the cursor to leave: both are stored", async () => {
+  const s = open();
+  s.hold("d1", "summary");
+  theySave(3, { summary: "theirs" });
+  s.announced({ id: row.id, revision: row.revision });
+  await pass(100); // read, and kept back
+  type(s, 1, "last words");
+  line = (body) => { line = () => { throw new Error("only one request gets out of a page that closes"); }; return save(body); };
+  on.pagehide();
+  await settle();
+  assert.deepEqual([puts, stored()], [["last words"], ["last words", "Day 2", "theirs"]]);
+});
+
+test("put away with the cursor in a list and nothing typed: that list isn't swapped for somebody else's meanwhile", async () => {
+  const s = open();
+  s.hold("d1", "items");
+  theySave(1, { items: [{ title: "theirs" }] });
+  s.announced({ id: row.id, revision: row.revision });
+  await pass(100);
+  on.pagehide();
+  await settle();
+  assert.deepEqual([s.view.doc.days[0].items, puts], [[], []]);
+  s.release();
+  await pass(1000);
+  assert.deepEqual(s.view.doc.days[0].items, [{ title: "theirs" }]);
 });
 
 test("a save made on an older version: both changes end up stored, and nobody is asked", async () => {
@@ -330,10 +360,19 @@ test("no longer allowed to edit: said once, never sent again, and one tap back t
   await pass(600);
   assert.deepEqual([s.view.error.message, s.view.error.refused], ["You have view-only access to this trip", true]);
   await plans.flush();
+  s.adopt(row); // the trip is read again
   await pass(60_000);
   assert.deepEqual(puts, ["refused"]);
   s.discard();
   assert.deepEqual([said(s)[0], s.view.error], ["Day 1", null]);
+});
+
+test("the trip is gone: nothing waits to be saved any more, and App reads what's left", async () => {
+  const s = open();
+  line = () => answer(404, { error: "Trip not found" });
+  type(s, 1, "mine");
+  await pass(600);
+  assert.deepEqual([s.pending(), said(s)[0], reads], [false, "Day 1", 1]);
 });
 
 test("signed out: nothing is left, and an answer that comes late brings nothing back", async () => {

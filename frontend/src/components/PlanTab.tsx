@@ -77,6 +77,11 @@ function useNarrow(): boolean {
   return narrow;
 }
 
+/** The places a day on offer has already put on the trip, for when the signal goes half-way through: "Use this
+ *  day" again goes on from there instead of adding the first ones a second time. Not in the page, which can
+ *  be left and opened again meanwhile: the offer is still there then. */
+const createdFor = new WeakMap<ChatProposal, Map<string, number>>();
+
 export default function PlanTab({
   detail, refresh, llmReady, generatePlan, reAdvise, planJob, busy, theme,
 }: {
@@ -154,8 +159,15 @@ export default function PlanTab({
   const [editingOn, setEditing] = useState(false);
   const editing = editingOn && !ro;
   useEffect(() => { if (ro) setEditing(false); }, [ro]);
-  // Fields that went away with the cursor in them never say it has left, which is what lets go.
-  useEffect(() => { store.release(); }, [store, editing, activeId, day?.items?.length]);
+  // Fields that went away with the cursor in them never say it has left, which is what lets go. In one that
+  // is still there it goes on, on the day now open: a stop somebody else moved in also makes the list longer.
+  useEffect(() => {
+    if (dragging != null) return;
+    const at = document.activeElement;
+    if (day && at?.matches("input, select, textarea") && at.closest(".day-card-full")) {
+      store.hold(day.id, at.closest(".plan-items") ? "items" : "summary");
+    } else store.release();
+  }, [store, editing, activeId, day?.items?.length]);
   // The chat outlives that, hidden: what was typed, or the day on offer, is still there to go on
   // with. "Done editing" does close it.
   const [chatOpen, setChatOpen] = useState(false);
@@ -521,12 +533,9 @@ export default function PlanTab({
   // ---------- applying what the chat proposed ----------
   // Places the chat found are created here, not on the server, so they go through the same
   // endpoint as any place you add by hand and land in the trip list like everything else.
-  // The places a proposal has already put on the trip, for when the signal goes half-way through:
-  // "Use this day" again goes on from there instead of adding the first ones a second time.
-  const createdFor = useRef(new WeakMap<ChatProposal, Map<string, number>>());
   async function applyChatProposal(proposal: ChatProposal, dayId: string) {
-    const refToId = createdFor.current.get(proposal) ?? new Map<string, number>();
-    createdFor.current.set(proposal, refToId);
+    const refToId = createdFor.get(proposal) ?? new Map<string, number>();
+    createdFor.set(proposal, refToId);
     for (const np of proposal.new_places) {
       if (refToId.has(np.ref)) continue;
       const created = await api.add<Place>(`/trips/${trip.id}/places`, {

@@ -3,6 +3,8 @@ import {
   Check, Eraser, Hourglass, MapPin, Search, Send, Sparkles, TriangleAlert, Undo2,
 } from "lucide-react";
 import { api } from "../api";
+import { fmtDayLabel } from "../plan";
+import { same } from "../planMerge";
 import { planStore, usePlan } from "../planStore";
 import type { ChatMessage, ChatProposal, ChatTurn, PlanDay } from "../types";
 
@@ -25,9 +27,9 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
   // Per day, so another day is another conversation, and an answer goes to the one it was asked in.
   const store = planStore(tripId);
   const {
-    messages = NONE, working: busy = false, proposal = null, searched = [], error = null, unsent,
+    messages = NONE, working: busy = false, proposal = null, on, searched = [], error = null, draft: text = "",
   } = usePlan(tripId).chats[day.id] ?? {};
-  const [text, setText] = useState("");
+  const setText = (draft: string) => store.chat(day.id, { draft });
   const [applying, setApplying] = useState<string | null>(null); // the day's id
   const logRef = useRef<HTMLDivElement>(null);
 
@@ -40,33 +42,32 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
       .catch(() => { /* an empty thread is the normal case */ });
   }, [store, tripId, day.id]);
 
-  // A message that didn't get through goes back in the box, once.
-  useEffect(() => {
-    if (!unsent || text) return;
-    setText(unsent);
-    store.chat(day.id, { unsent: undefined });
-  }, [store, day.id, unsent, text]);
-
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [messages, busy, proposal]);
 
+  const now = () => store.get().doc?.days.find((d) => d.id === day.id);
+
   async function send() {
     const msg = text.trim();
     if (!msg || busy) return;
-    store.chat(day.id, { working: true, proposal: null, error: null, unsent: undefined });
-    setText("");
+    store.chat(day.id, { working: true, proposal: null, error: null, draft: "" });
     try {
       await store.save(); // it reads what's saved
+      store.chat(day.id, { on: now() });
       const r = await api.add<ChatTurn>(`/trips/${tripId}/plan/chat`, { day_id: day.id, message: msg }, { quiet: true });
       store.chat(day.id, { working: false, messages: r.messages, proposal: r.proposal, searched: r.searched || [] });
     } catch (e: any) {
-      store.chat(day.id, { working: false, error: e.message, unsent: msg });
+      // Back in the box, in front of what has been typed there since.
+      const since = store.get().chats[day.id]?.draft;
+      store.chat(day.id, { working: false, error: e.message, draft: [msg, since].filter(Boolean).join("\n") });
     }
   }
 
   async function accept() {
     if (!proposal) return;
+    if (!same(on, now())
+      && !window.confirm("This day has changed since you asked. The proposed day replaces all of it, the new changes too. Use it anyway?")) return;
     setApplying(day.id);
     store.chat(day.id, { error: null });
     try {
@@ -82,7 +83,7 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
   async function clearThread() {
     if (!window.confirm("Clear this day's conversation?")) return;
     await api.del(`/trips/${tripId}/plan/chat?day_id=${encodeURIComponent(day.id)}`);
-    store.chat(day.id, { messages: [], proposal: null, searched: [], error: null, unsent: undefined });
+    store.chat(day.id, { messages: [], proposal: null, searched: [], error: null });
   }
 
   return (
@@ -114,7 +115,7 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
         ))}
         {busy && (
           <div className="chat-msg assistant pending icon-line">
-            <Hourglass size={12} className="spin-slow" /> Working on {day.date}…
+            <Hourglass size={12} className="spin-slow" /> Working on {fmtDayLabel(day.date)}…
           </div>
         )}
       </div>

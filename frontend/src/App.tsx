@@ -545,7 +545,9 @@ export default function App() {
   const planOutdated =
     !!detail && detail.plan != null && detail.plan.plan_version < detail.trip.plan_version;
   const llmReady = !!currentUser?.llm_api_key;
-  const autoReplan = mayReplan(currentUser?.auto_replan, detail?.plan?.mode);
+  // Never for a viewer: the server turns it down.
+  const autoReplan = trips.find((t) => t.id === detail?.trip.id)?.my_role !== "viewer"
+    && mayReplan(currentUser?.auto_replan, detail?.plan?.mode);
 
   /** A job was started. This answer can be late: the stream may already have said that it's done, or
    *  another trip may be open. */
@@ -565,7 +567,7 @@ export default function App() {
       await planStore(detail.trip.id).save();
       const job = await api.post<PlanJob | null>(`/trips/${detail.trip.id}/generate-plan`, auto === true ? { auto } : undefined);
       if (job) started(job);
-      else void refreshQuietly().catch(() => {}); // edited by hand since this phone last read it
+      else void refreshQuietly().catch(() => {}); // edited by hand, or made anew, since this phone last read it
     } catch (e: any) {
       setError(e.message);
     }

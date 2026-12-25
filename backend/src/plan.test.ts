@@ -127,6 +127,14 @@ test("the plan knows its last saves by name, so an app whose save got no answer 
   assert.deepEqual([names.length, names[0], names[99]], [100, "n20", "n119"]);
 });
 
+test("of each app the plan keeps only the last save's name, so a hundred by somebody else don't push one out", async () => {
+  const id = await newTrip();
+  const put = async (save: string) => (await call("PUT", `/trips/${id}/plan`, { plan: plan("x"), save })).body.saves;
+  assert.deepEqual([await put("a-1"), await put("a-2")], ["a-1", "a-2"]);
+  for (let i = 1; i <= 120; i++) await put(`b-${i}`);
+  assert.equal(await put("c-1"), "a-2 b-120 c-1");
+});
+
 test("trip details: what somebody else wrote in the same field meanwhile isn't replaced unseen", async () => {
   const id = await newTrip();
   const put = (body: object) => call("PUT", `/trips/${id}`, body);
@@ -239,11 +247,25 @@ test("auto-replan never replaces a plan edited by hand, even one this phone hasn
   await call("POST", `/trips/${id}/generate-plan`, { auto: true });
   await until(() => jobs() === 1);
   await call("PUT", `/trips/${id}/plan`, { plan: plan("by hand"), mode: "manual" });
+  await call("PUT", `/trips/${id}`, { notes: "slower mornings" }); // and out of date since
   const asked = await call("POST", `/trips/${id}/generate-plan`, { auto: true });
   assert.deepEqual([asked.status, asked.body, jobs(), stored(id).mode], [200, null, 1, "manual"]);
   await call("POST", `/trips/${id}/generate-plan`); // somebody pressed Regenerate
   await until(() => jobs() === 2);
   assert.equal(stored(id).mode, "llm");
+});
+
+test("auto-replan leaves a plan alone that somebody else has just made for the trip as it is", async () => {
+  const id = await newTrip();
+  ai = JSON.stringify(plan("generated"));
+  const jobs = () => (db.prepare("SELECT COUNT(*) AS n FROM plan_jobs WHERE trip_id = ? AND status != 'running'").get(id) as any).n;
+  await call("POST", `/trips/${id}/generate-plan`);
+  await until(() => jobs() === 1);
+  // A phone that was asleep still has the plan from before.
+  assert.equal((await call("POST", `/trips/${id}/generate-plan`, { auto: true })).body, null);
+  await call("PUT", `/trips/${id}`, { notes: "slower mornings" });
+  assert.ok((await call("POST", `/trips/${id}/generate-plan`, { auto: true })).body.id);
+  await until(() => jobs() === 2);
 });
 
 test("a day's review belongs to its trip, whatever another trip calls its days", async () => {
