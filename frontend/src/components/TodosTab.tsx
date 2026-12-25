@@ -88,7 +88,7 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
         )}
 
         <span className="todo-meta">
-          <select className="subtle" value={t.category} onChange={(e) => patch(t, { category: e.target.value })}>
+          <select className="subtle" value={t.category} aria-label={`Category of "${t.text}"`} onChange={(e) => patch(t, { category: e.target.value })}>
             {CATS.map((c) => <option key={c}>{c}</option>)}
           </select>
           <DatePicker value={t.due_date} label="Due date" onChange={(v) => patch(t, { due_date: v })} />
@@ -114,7 +114,7 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
           dir="auto" className="todo-add-text" placeholder="e.g. Book Airbnb in Kyoto" value={text}
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()}
         />
-        <select className="todo-add-cat" value={cat} onChange={(e) => setCat(e.target.value)}>
+        <select className="todo-add-cat" value={cat} aria-label="Category" onChange={(e) => setCat(e.target.value)}>
           {CATS.map((c) => <option key={c}>{c}</option>)}
         </select>
         <span className="todo-add-date">

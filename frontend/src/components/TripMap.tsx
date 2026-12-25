@@ -288,8 +288,8 @@ export default function TripMap({
         {pending && (
           <div className="pending-card">
             <strong>Add place to trip</strong>
-            <input dir="auto" value={pending.name} onChange={(e) => setPending({ ...pending, name: e.target.value })} />
-            <select value={pendingLeg} onChange={(e) => setPendingLeg(e.target.value === "" ? "" : Number(e.target.value))}>
+            <input dir="auto" aria-label="Name" value={pending.name} onChange={(e) => setPending({ ...pending, name: e.target.value })} />
+            <select value={pendingLeg} aria-label="City" onChange={(e) => setPendingLeg(e.target.value === "" ? "" : Number(e.target.value))}>
               <option value="">City: auto (nearest leg)</option>
               {legs.map((l) => <option key={l.id} value={l.id}>{l.city}</option>)}
             </select>

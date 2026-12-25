@@ -68,9 +68,9 @@ The look is a printed itinerary: paper, ink, and one highlighter marking *now*.
    (`style={{ background: "var(--series-1)" }}`). The map constants above are the one
    documented exception.
 2. **Contrast floor:** every text/background pair is at least 4.5:1, in both themes. That
-   includes `--muted` on the darkest surface it sits on, and text on tints and chips. Large
-   display numerals (24px and up) need at least 3:1. Check new pairs; don't eyeball them. The
-   WCAG formula is a few lines:
+   includes `--muted` on the darkest surface it sits on, `--placeholder` in an empty field, and
+   text on tints and chips. Large display numerals (24px and up) need at least 3:1. Check new
+   pairs; don't eyeball them. The WCAG formula is a few lines:
    ```js
    const lum = (h) => { const c = h.match(/\w\w/g).map((x) => parseInt(x, 16) / 255)
      .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));

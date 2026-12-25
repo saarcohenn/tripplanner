@@ -122,7 +122,7 @@ function RoomCard({ room, currentUser, trips, reloadTrips }: {
                     <span className="hint">owner</span>
                   ) : isOwner ? (
                     <div className="row" style={{ gap: 6 }}>
-                      <select value={m.role} onChange={(e) => changeRole(m.id, e.target.value as "editor" | "viewer")}>
+                      <select value={m.role} aria-label={`Role of ${m.display_name || m.email}`} onChange={(e) => changeRole(m.id, e.target.value as "editor" | "viewer")}>
                         <option value="editor">Editor</option>
                         <option value="viewer">Viewer</option>
                       </select>
@@ -143,7 +143,7 @@ function RoomCard({ room, currentUser, trips, reloadTrips }: {
                       onFocus={() => hits.length > 0 && setShowHits(true)}
                       onKeyDown={(e) => e.key === "Enter" && invite()}
                     />
-                    <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as "editor" | "viewer")}>
+                    <select value={inviteRole} aria-label="Role" onChange={(e) => setInviteRole(e.target.value as "editor" | "viewer")}>
                       <option value="editor">Editor</option>
                       <option value="viewer">Viewer</option>
                     </select>
@@ -169,7 +169,7 @@ function RoomCard({ room, currentUser, trips, reloadTrips }: {
               </ul>
               {otherTrips.length > 0 && (
                 <div className="row">
-                  <select value={moveTripId} onChange={(e) => setMoveTripId(e.target.value)}>
+                  <select value={moveTripId} aria-label="Trip to add" onChange={(e) => setMoveTripId(e.target.value)}>
                     <option value="">Add one of your trips…</option>
                     {otherTrips.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                   </select>

@@ -22,7 +22,7 @@
 
   --text: #172033;                   /* ink: navy-black */
   --muted: #5d6576;                  /* 4.9:1 on the darkest surface it sits on */
-  --placeholder: #868d9c;
+  --placeholder: #676f7e;            /* 4.6:1 on the page, 5:1 in a field */
   --link: #172033;                   /* ink + underline, like a printed itinerary */
   --selected: #172033;               /* active tab / chip / day, primary buttons */
   --selected-hover: #2b3650;
@@ -83,7 +83,7 @@
 
   --text: #e8ecf5;
   --muted: #9aa4ba;
-  --placeholder: #6f7a93;
+  --placeholder: #7f89a1;
   --link: #e8ecf5;
   --selected: #e8ecf5;
   --selected-hover: #ffffff;

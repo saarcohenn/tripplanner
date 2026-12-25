@@ -388,7 +388,7 @@ export default function ProfileTab({ currentUser, onUserUpdate, logout }: {
         constraints (dietary needs, mobility, pacing preference), or adjust the level of detail — it still
         gets your trip's legs, places and bookings as the actual content to schedule.
       </p>
-      <textarea rows={10} value={planSystemPrompt} onChange={(e) => setPlanSystemPrompt(e.target.value)} />
+      <textarea rows={10} value={planSystemPrompt} aria-label="Plan generation prompt" onChange={(e) => setPlanSystemPrompt(e.target.value)} />
 
       <h2>Money</h2>
       <label className="block">Home currency

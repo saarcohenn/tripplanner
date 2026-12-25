@@ -567,15 +567,15 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
             )}
             {picked && <p className="hint">Location matched — will be pinned on the map too.</p>}
           </div>
-          <select value={form.leg_id} onChange={(e) => setForm({ ...form, leg_id: e.target.value === "" ? "" : Number(e.target.value) })}>
+          <select value={form.leg_id} aria-label="City" onChange={(e) => setForm({ ...form, leg_id: e.target.value === "" ? "" : Number(e.target.value) })}>
             <option value="">No city</option>
             {legs.map((l) => <option key={l.id} value={l.id}>{l.city}</option>)}
           </select>
-          <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+          <select value={form.category} aria-label="Category" onChange={(e) => setForm({ ...form, category: e.target.value })}>
             {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
           </select>
           <input type="number" title="Duration (minutes)" value={form.duration_min} onChange={(e) => setForm({ ...form, duration_min: Number(e.target.value) })} style={{ width: 70 }} />
-          <select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>
+          <select value={form.priority} aria-label="Priority" onChange={(e) => setForm({ ...form, priority: e.target.value })}>
             <option value="must">must</option><option value="want">want</option><option value="maybe">maybe</option>
           </select>
           <button className="primary" onClick={addPlace}>Add</button>
@@ -635,7 +635,7 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
                   <div className="pcard-note"
                     onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
                     <span className={`pcard-note-mark ${p.source}`} title={NOTE_SOURCE[p.source]?.label || "Note"}
-                      aria-label={NOTE_SOURCE[p.source]?.label || "Note"}>
+                      role="img" aria-label={NOTE_SOURCE[p.source]?.label || "Note"}>
                       {(() => { const I = NOTE_SOURCE[p.source]?.Icon || StickyNote; return <I size={11} />; })()}
                     </span>
                     <SavedTextarea
@@ -659,14 +659,14 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
                       <option value="">— no city —</option>
                       {legs.map((l) => <option key={l.id} value={l.id}>{l.city}</option>)}
                     </select>
-                    <select value={p.category} onChange={(e) => patch(p, { category: e.target.value })}>
+                    <select value={p.category} aria-label={`Category for ${p.name}`} onChange={(e) => patch(p, { category: e.target.value })}>
                       {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
                     </select>
-                    <select value={p.priority} onChange={(e) => patch(p, { priority: e.target.value as any })}>
+                    <select value={p.priority} aria-label={`Priority for ${p.name}`} onChange={(e) => patch(p, { priority: e.target.value as any })}>
                       <option value="must">must</option><option value="want">want</option><option value="maybe">maybe</option>
                     </select>
                     <span className="nowrap">
-                      <SavedInput type="number" value={String(p.duration_min ?? "")} style={{ width: 58 }}
+                      <SavedInput type="number" value={String(p.duration_min ?? "")} aria-label={`Minutes for ${p.name}`} style={{ width: 58 }}
                         onSave={(v, from) => v !== "" && patch(p, { duration_min: Number(v) }, { duration_min: from })} /> min
                     </span>
                   </div>
