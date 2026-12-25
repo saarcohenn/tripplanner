@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { PartyPopper, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { api } from "../api";
+import { saveField } from "../forms";
 import type { Todo, TripDetail } from "../types";
 import { DatePicker } from "./DateRangePicker";
 
@@ -11,13 +12,10 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
   const [text, setText] = useState("");
   const [cat, setCat] = useState("general");
   const [due, setDue] = useState("");
-  const [editId, setEditId] = useState<number | null>(null);
-  // Set by Escape so the blur that follows knows to discard rather than save.
-  const cancelled = useRef(false);
-  // The task as it was when its field opened: left like that, nothing is saved over what somebody
-  // else may have made of it meanwhile.
-  const before = useRef("");
-  const edit = (t: Todo) => { before.current = t.text; setEditId(t.id); };
+  // The task whose field is open, and what was typed in it over what. Until something is, the field shows
+  // what's stored, also when somebody else changes that.
+  const [edit, setEdit] = useState<{ id: number; draft?: string; from?: string } | null>(null);
+  const startEdit = (t: Todo) => setEdit((e) => (e?.id === t.id ? e : { id: t.id }));
 
   async function add() {
     if (!text.trim()) return;
@@ -28,8 +26,8 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
     await refresh();
   }
 
-  async function patch(t: Todo, patchObj: Partial<Todo>) {
-    await api.put(`/todos/${t.id}`, patchObj);
+  async function patch(t: Todo, patchObj: Partial<Todo>, was?: Record<string, string>) {
+    await saveField(`/todos/${t.id}`, patchObj, was);
     await refresh();
   }
 
@@ -42,7 +40,7 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
   const done = todos.filter((t) => t.done);
 
   function renderTodo(t: Todo) {
-    const editing = editId === t.id;
+    const editing = edit?.id === t.id;
     return (
       // Four stable children — lead, task, metadata, actions — so a phone can lay the row
       // out as "task on top, its category and date underneath" without the optional AI mark
@@ -60,20 +58,21 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
             and the task is the one thing in the row that has to be readable in full. */}
         {editing ? (
           <input
-            dir="auto" className="todo-text-input" defaultValue={t.text} autoFocus
+            dir="auto" className="todo-text-input" value={edit.draft ?? t.text} autoFocus
+            onChange={(e) => setEdit({ id: t.id, draft: e.target.value, from: edit.from ?? t.text })}
             onKeyDown={(e) => {
-              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-              else if (e.key === "Escape") { cancelled.current = true; setEditId(null); }
+              if (e.key === "Enter") e.currentTarget.blur();
+              else if (e.key === "Escape") setEdit(null);
             }}
-            onBlur={(e) => {
-              const v = e.target.value.trim();
-              setEditId(null);
-              if (cancelled.current) { cancelled.current = false; return; }
-              if (v && v !== before.current) void patch(t, { text: v });
+            onBlur={() => {
+              const v = edit.draft?.trim();
+              if (!v || v === edit.from!.trim()) return setEdit(null);
+              // Open until it's stored: not saved, it stays in the field, and leaving it once more tries again.
+              void patch(t, { text: v }, { text: edit.from! }).then(() => setEdit((e) => (e === edit ? null : e)));
             }}
           />
         ) : (
-          <span className="todo-text" dir="auto" onDoubleClick={() => edit(t)}>{t.text}</span>
+          <span className="todo-text" dir="auto" onDoubleClick={() => startEdit(t)}>{t.text}</span>
         )}
 
         <span className="todo-meta">
@@ -84,7 +83,7 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
         </span>
 
         <span className="todo-actions">
-          <button className="icon-edit" onClick={() => edit(t)} aria-label={`Edit "${t.text}"`}>
+          <button className="icon-edit" onClick={() => startEdit(t)} aria-label={`Edit "${t.text}"`}>
             <Pencil size={14} />
           </button>
           <button className="icon-del" onClick={() => remove(t)} aria-label={`Delete "${t.text}"`}>

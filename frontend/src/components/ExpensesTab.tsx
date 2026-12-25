@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown, ChevronRight, CreditCard, Globe, Hotel, Plane, Plus, ShoppingBag, Ticket,
   TrainFront, TriangleAlert, UtensilsCrossed, X,
@@ -13,7 +13,7 @@ import DonutChart, { type Slice } from "./DonutChart";
 import RankedBars from "./RankedBars";
 import SavedInput from "./SavedInput";
 import { fmtMoney } from "../currencies";
-import { emptied } from "../forms";
+import { emptied, saveField } from "../forms";
 import { approxNote, convert, convertTo, fxDate, HomeTotal, notCounted, ratesUsed, rowHint, uncountedNote, useRateBook } from "../fx";
 import { fmtDayLabel, tripDates } from "../plan";
 
@@ -145,7 +145,9 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
   // and a sum of only the home-currency rows would be a wrong number, so every total waits.
   const ready = book.ready;
 
+  const amount = useRef<HTMLInputElement>(null);
   async function add() {
+    if (amount.current?.validity.badInput) return void amount.current.reportValidity(); // "100-150"
     if (!form.title || form.amount === "") return;
     await api.add(`/trips/${trip.id}/expenses`, {
       ...form,
@@ -157,8 +159,8 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
     await refresh();
   }
 
-  async function patch(e: Expense, patchObj: Partial<Expense>) {
-    await api.put(`/expenses/${e.id}`, patchObj);
+  async function patch(e: Expense, patchObj: Partial<Expense>, was?: Record<string, string>) {
+    await saveField(`/expenses/${e.id}`, patchObj, was);
     await refresh();
   }
 
@@ -329,11 +331,11 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
         {open && (
           <div className="bcard-body">
             <label className="block">What did you pay for?
-              <SavedInput dir="auto" value={e.title} onSave={(v) => patch(e, { title: v })} />
+              <SavedInput dir="auto" value={e.title} onSave={(v, from) => patch(e, { title: v }, { title: from })} />
             </label>
             <label className="block">Amount
               <div className="row amount-row">
-                <SavedInput type="number" value={String(e.amount)} onSave={(v) => v !== "" && Number(v) !== e.amount && patch(e, { amount: Number(v) })} />
+                <SavedInput type="number" value={String(e.amount)} onSave={(v, from) => v !== "" && Number(v) !== Number(from) && patch(e, { amount: Number(v) }, { amount: from })} />
                 <CurrencySelect value={e.currency} legs={legs} onChange={(code) => patch(e, { currency: code })} />
               </div>
             </label>
@@ -355,7 +357,7 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
               <DatePicker value={e.date} label="When?" onChange={(v) => patch(e, { date: v })} />
             </label>
             <label className="block">Notes
-              <SavedInput dir="auto" placeholder="Optional notes…" value={e.notes} onSave={(v) => patch(e, { notes: v })} />
+              <SavedInput dir="auto" placeholder="Optional notes…" value={e.notes} onSave={(v, from) => patch(e, { notes: v }, { notes: from })} />
             </label>
             <div className="row spread">
               <span />
@@ -419,7 +421,7 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
         </label>
         <label className="block">Amount
           <div className="row amount-row">
-            <input type="number" placeholder="0" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+            <input ref={amount} type="number" placeholder="0" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
             <CurrencySelect value={form.currency} legs={legs} onChange={(c) => setForm({ ...form, currency: c })} />
           </div>
         </label>

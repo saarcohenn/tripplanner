@@ -105,9 +105,10 @@ with:
 
 Watch for these when converting:
 
-- **`defaultValue` + `onBlur`.** Uncontrolled native inputs in this app save on
-  blur. The pickers are controlled and fire `onChange` on pick, so drop the
-  blur handler and the change guard with it.
+- **Saving on blur.** Text fields that save when they're left are a
+  `SavedInput` (`SavedInput.tsx`), which also follows what somebody else saves.
+  The pickers fire `onChange` once per pick, so they need neither that nor a
+  blur handler.
 - **`""` vs `null`.** Form state often holds `""`; convert at the boundary as
   above rather than letting `""` reach the API.
 - **A pair of inputs is a range.** If two date inputs in the same form bracket

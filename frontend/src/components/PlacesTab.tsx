@@ -5,11 +5,11 @@ import {
 } from "lucide-react";
 import { api, gmapsLink } from "../api";
 import { useEscape } from "../popups";
-import { emptied } from "../forms";
+import { emptied, saveField } from "../forms";
 import type { Place, TripDetail } from "../types";
 import ConfirmPlanDialog, { PlanGateChoice } from "./ConfirmPlanDialog";
 import FilterIcon from "./FilterIcon";
-import { SavedTextarea } from "./SavedInput";
+import SavedInput, { SavedTextarea } from "./SavedInput";
 import TripMap from "./TripMap";
 import { CATEGORY_COLORS } from "../mapColors";
 
@@ -316,8 +316,8 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
     if (c === "add_regen") await generatePlan();
   }
 
-  async function patch(p: Place, patchObj: Partial<Place>) {
-    await api.put(`/places/${p.id}`, patchObj);
+  async function patch(p: Place, patchObj: Partial<Place>, was?: Record<string, string>) {
+    await saveField(`/places/${p.id}`, patchObj, was);
     await refresh();
   }
 
@@ -639,7 +639,7 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
                     <SavedTextarea
                       dir="auto" rows={1} className="subtle" value={p.notes}
                       placeholder="Add a note…" aria-label={`Note for ${p.name}`}
-                      onSave={(v) => patch(p, { notes: v })}
+                      onSave={(v, from) => patch(p, { notes: v }, { notes: from })}
                     />
                   </div>
                   {/* The card selects on click and jumps on double-click, so its controls
@@ -664,8 +664,8 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
                       <option value="must">must</option><option value="want">want</option><option value="maybe">maybe</option>
                     </select>
                     <span className="nowrap">
-                      <input type="number" value={p.duration_min} style={{ width: 58 }}
-                        onChange={(e) => patch(p, { duration_min: Number(e.target.value) })} /> min
+                      <SavedInput type="number" value={String(p.duration_min ?? "")} style={{ width: 58 }}
+                        onSave={(v, from) => v !== "" && patch(p, { duration_min: Number(v) }, { duration_min: from })} /> min
                     </span>
                   </div>
                   <div className="row pcard-actions"

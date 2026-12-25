@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, GripVertical } from "lucide-react";
 import { airportCode } from "../airports";
 import { api } from "../api";
 import { readOnly, useConnection } from "../connection";
-import { emptied } from "../forms";
+import { emptied, keptForms, saveField } from "../forms";
 import type { Leg, Trip, TripDetail } from "../types";
 import BoardingPass from "./BoardingPass";
 import TodayCard from "./TodayCard";
@@ -36,21 +36,26 @@ const stored = (t: Trip) => ({
 });
 type Field = keyof ReturnType<typeof stored>;
 const LABELS: Record<Field, string> = {
-  name: "Name", trip_type: "Type", start_date: "Starts", end_date: "Ends", home_city: "Home city",
+  name: "Name", trip_type: "Type", start_date: "Dates", end_date: "Dates", home_city: "Home city",
   home_airport: "Home airport", budget: "Budget", currency: "Budget currency", notes: "Notes",
+};
+
+/** Neither says anything without the other: they are kept, saved and asked about together. */
+const PARTNER: Partial<Record<Field, Field>> = {
+  start_date: "end_date", end_date: "start_date", budget: "currency", currency: "budget",
 };
 
 /** The fields two versions of the trip differ in. A budget is typed as text and stored as a number. */
 function changed(a: Trip, b: Trip): Field[] {
   const [x, y] = [stored(a), stored(b)];
-  return (Object.keys(x) as Field[]).filter((f) => x[f] !== y[f]);
+  return (Object.keys(x) as Field[]).filter((f) => [f, PARTNER[f] ?? f].some((g) => x[g] !== y[g]));
 }
 const only = (t: Partial<Trip>, fields: Field[]): Partial<Trip> => Object.fromEntries(fields.map((f) => [f, t[f]]));
 
-function shown(t: Trip, f: Field): string {
-  const v = stored(t)[f];
-  if (v == null || v === "") return "(empty)";
-  return f === "trip_type" ? TYPES[t.trip_type] : f === "start_date" || f === "end_date" ? fmtDate(t[f]) : String(v);
+/** These fields the way the form shows them, one to a line. */
+function shown(t: Trip, fields: Field[]): string {
+  const value = (f: Field) => (LABELS[f] === "Dates" ? fmtRange(t.start_date, t.end_date) : f === "trip_type" ? TYPES[t.trip_type] : stored(t)[f]);
+  return [...new Set(fields.map((f) => `${LABELS[f]}: ${String(value(f) ?? "") || "(empty)"}`))].join("\n"); // a budget of 0 is one
 }
 
 export default function OverviewTab({ detail, refresh, onOpenPlan }: {
@@ -63,11 +68,18 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
   // ink, and hides the buttons that would save (fieldset.ro-lock in styles.css). Expanding a leg
   // still works.
   const ro = readOnly(useConnection());
-  const [form, setForm] = useState({ ...trip });
+  const kept = keptForms.get(trip.id);
+  const [form, setForm] = useState(kept?.form ?? { ...trip });
   // The form follows the trip on screen (the copy first, the live trip after it, then whatever
   // somebody else saves), field by field: anything typed here and not saved yet is kept. `from`: what
   // those fields held when the typing began (saveTrip).
-  const [seed, setSeed] = useState({ detail, from: trip });
+  const [seed, setSeed] = useState(kept?.seed ?? { detail, from: trip });
+  const open = useRef(true);
+  useEffect(() => {
+    keptForms.delete(trip.id);
+    open.current = true;
+    return () => { open.current = false; };
+  }, [trip.id]);
   if (detail !== seed.detail) {
     const now = { ...trip, ...only(form, changed(form, seed.detail.trip)) };
     setForm(now);
@@ -81,11 +93,19 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
   const [dragId, setDragId] = useState<number | null>(null);
   const [overId, setOverId] = useState<number | null>(null);
 
+  // What this page has sent, in order, each with the trip it was typed over.
+  const sent = useRef<{ mine: Partial<Trip>; over: Trip }[]>([]);
+  const budget = useRef<HTMLInputElement>(null);
   async function saveTrip() {
+    // "100-150" reads as an empty budget, and would have cleared it.
+    if (budget.current?.validity.badInput) return void budget.current.reportValidity();
     // Only what was changed here: somebody else may have changed the rest since it was read. And with
     // what was there before, so what they wrote in the same field meanwhile isn't replaced unseen.
-    const fields = changed(form, trip);
+    // Compared too with what was sent since then: typed back to what it was, a field has changed all the same.
+    const asSent: Trip = Object.assign({ ...trip }, ...sent.current.filter((s) => s.over === trip).map((s) => s.mine));
+    const fields = [...new Set([...changed(form, trip), ...changed(form, asSent)])];
     const mine = only(stored(form), fields);
+    const turn = sent.current.push({ mine, over: trip }) - 1;
     const send = async (was: Trip) => {
       await api.put(`/trips/${trip.id}`, { ...mine, was: only(was, fields) });
       setSeed((s) => ({ ...s, from: { ...s.from, ...mine } }));
@@ -95,8 +115,16 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
     } catch (e) {
       const { status, body } = e as { status?: number; body?: { fields?: Field[]; trip?: Trip } };
       if (status !== 409 || !body?.fields || !body.trip) throw e;
-      const theirs = body.fields.map((f) => `${LABELS[f]}: ${shown(body.trip!, f)}`).join("\n");
-      if (!window.confirm(`Somebody else changed this meanwhile:\n\n${theirs}\n\nReplace it with yours? If not, nothing is saved, and yours stays in the form.`)) return refresh();
+      const now = stored(body.trip);
+      // When this page sent what the trip holds now: -1 if it's somebody else's.
+      const own = (f: Field) => sent.current.map((s) => f in s.mine && s.mine[f] === now[f]).lastIndexOf(true);
+      if (body.fields.some((f) => own(f) > turn)) return refresh(); // a later save overtook this one, and is the one that counts
+      const theirs = shown(body.trip, body.fields.filter((f) => own(f) < 0));
+      // The question first: under a long note of theirs it would be out of sight.
+      if (theirs && !window.confirm(`Somebody else changed this in "${trip.name}" meanwhile. Replace it with yours? If not, nothing is saved, and yours stays in the form.\n\n${theirs}`)) {
+        if (!open.current) keptForms.set(trip.id, { form, seed });
+        return refresh();
+      }
       await send(body.trip);
     }
     await refresh();
@@ -113,8 +141,8 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
     await refresh();
   }
 
-  async function updateLeg(leg: Leg, patch: Partial<Leg>) {
-    await api.put(`/legs/${leg.id}`, patch);
+  async function updateLeg(leg: Leg, patch: Partial<Leg>, was?: Record<string, string>) {
+    await saveField(`/legs/${leg.id}`, patch, was);
     await refresh();
   }
 
@@ -200,7 +228,7 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
             onChange={(e) => setForm({ ...form, home_airport: e.target.value.toUpperCase() })}
           />
         </label>
-        <label>Budget <input type="number" value={form.budget ?? ""} onChange={(e) => setForm({ ...form, budget: e.target.value as any })} /></label>
+        <label>Budget <input ref={budget} type="number" value={form.budget ?? ""} onChange={(e) => setForm({ ...form, budget: e.target.value as any })} /></label>
         <label>Budget currency <CurrencySelect value={form.currency || "USD"} legs={legs} onChange={(c) => setForm({ ...form, currency: c })} /></label>
       </div>
       <label className="block">Notes
@@ -265,10 +293,10 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
                   <fieldset className="ro-lock" disabled={ro}>
                   <div className="two-col">
                     <label className="block">City
-                      <SavedInput dir="auto" value={l.city} onSave={(v) => updateLeg(l, { city: v })} />
+                      <SavedInput dir="auto" value={l.city} onSave={(v, from) => updateLeg(l, { city: v }, { city: from })} />
                     </label>
                     <label className="block">Country
-                      <SavedInput dir="auto" value={l.country} onSave={(v) => updateLeg(l, { country: v })} />
+                      <SavedInput dir="auto" value={l.country} onSave={(v, from) => updateLeg(l, { country: v }, { country: from })} />
                     </label>
                   </div>
                   <label className="block">Airport code
@@ -276,9 +304,9 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
                       dir="ltr" maxLength={3} className="code-input"
                       placeholder={airportCode(l.city, l.country, null) ?? "e.g. ICN"}
                       value={l.airport}
-                      onSave={(v) => {
+                      onSave={(v, from) => {
                         const code = v.trim().toUpperCase();
-                        if (code !== (l.airport ?? "")) return updateLeg(l, { airport: code });
+                        if (code !== from.trim().toUpperCase()) return updateLeg(l, { airport: code }, { airport: from });
                       }}
                     />
                     <span className="hint">Shown on the boarding pass. Left blank, the app uses the code it knows for this city — and shows none rather than guessing.</span>

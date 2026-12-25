@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Bus, Car, ChevronDown, ChevronRight, Globe, Hotel, Pin, Plane, Plus, Ship, Sparkles,
   Ticket, TrainFront,
@@ -12,7 +12,7 @@ import DateRangePicker, { DatePicker } from "./DateRangePicker";
 import SavedInput from "./SavedInput";
 import { AgodaMark, AirbnbMark, BookingMark, ExpediaMark, GoogleMark, SkyscannerMark } from "./ProviderIcons";
 import { fmtMoney } from "../currencies";
-import { emptied } from "../forms";
+import { emptied, saveField } from "../forms";
 import { approxNote, convert, fxDate, HomeTotal, notCounted, ratesUsed, rowHint, useRateBook } from "../fx";
 
 const KINDS = ["flight", "stay", "train", "bus", "ferry", "car", "activity", "other"];
@@ -186,8 +186,10 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
   // The same rates and the same rule as Expenses, so a booking's "≈" matches what the summary counts.
   const book = useRateBook(home, detail);
 
+  const cost = useRef<HTMLInputElement>(null);
   async function add() {
     if (!form.title) return;
+    if (cost.current?.validity.badInput) return void cost.current.reportValidity(); // "100-150": not a booking without a price
     await api.add(`/trips/${trip.id}/bookings`, {
       ...form,
       leg_id: legs.some((l) => l.id === form.leg_id) ? form.leg_id : null, // a city deleted since shows as "Trip-wide"
@@ -199,8 +201,8 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
     await refresh();
   }
 
-  async function patch(b: Booking, patchObj: Partial<Booking>) {
-    await api.put(`/bookings/${b.id}`, patchObj);
+  async function patch(b: Booking, patchObj: Partial<Booking>, was?: Record<string, string>) {
+    await saveField(`/bookings/${b.id}`, patchObj, was);
     await refresh();
   }
 
@@ -279,7 +281,7 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
             onChange={(d, e) => setForm({ ...form, date: d || "", end_date: e || "" })}
           />
         </div>
-        <input type="number" placeholder="Cost" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
+        <input ref={cost} type="number" placeholder="Cost" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
         <CurrencySelect value={form.currency} legs={legs} onChange={(c) => setForm({ ...form, currency: c })} />
         <button className="fab-add" onClick={add} aria-label="Add booking" title="Add booking"><Plus size={18} /></button>
       </div>
@@ -309,7 +311,7 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
                     </select>
                   </label>
                   <label className="block">Title
-                    <SavedInput dir="auto" value={b.title} onSave={(v) => patch(b, { title: v })} />
+                    <SavedInput dir="auto" value={b.title} onSave={(v, from) => patch(b, { title: v }, { title: from })} />
                   </label>
                   <label className="block">City
                     <select value={b.leg_id ?? ""} onChange={(e) => patch(b, { leg_id: e.target.value === "" ? null : Number(e.target.value) })}>
@@ -319,7 +321,7 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
                   </label>
                 </div>
                 <label className="block icon-line">Comment {b.source === "ai" && <Sparkles size={11} className="ai-mark" aria-label="Extracted by AI, double-check it" />}
-                  <SavedInput dir="auto" placeholder="Notes about this booking…" value={b.notes} onSave={(v) => patch(b, { notes: v })} />
+                  <SavedInput dir="auto" placeholder="Notes about this booking…" value={b.notes} onSave={(v, from) => patch(b, { notes: v }, { notes: from })} />
                 </label>
                 <label className="block">Dates
                   <DateRangePicker
@@ -331,7 +333,7 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
                 <div className="row wrap">
                   <label className="block">Cost
                     <div className="row amount-row">
-                      <SavedInput type="number" value={String(b.cost ?? "")} onSave={(v) => patch(b, { cost: v === "" ? null : Number(v) })} />
+                      <SavedInput type="number" value={String(b.cost ?? "")} onSave={(v, from) => patch(b, { cost: v === "" ? null : Number(v) }, { cost: from })} />
                       <CurrencySelect value={b.currency} legs={legs} onChange={(c) => patch(b, { currency: c })} />
                     </div>
                   </label>
@@ -350,10 +352,10 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
                 )}
                 <div className="row wrap">
                   <label className="block">URL
-                    <SavedInput placeholder="https://…" value={b.url} onSave={(v) => patch(b, { url: v })} />
+                    <SavedInput placeholder="https://…" value={b.url} onSave={(v, from) => patch(b, { url: v }, { url: from })} />
                   </label>
                   <label className="block">Ref / phone
-                    <SavedInput dir="auto" placeholder="Confirmation no., phone…" value={b.ref} onSave={(v) => patch(b, { ref: v })} />
+                    <SavedInput dir="auto" placeholder="Confirmation no., phone…" value={b.ref} onSave={(v, from) => patch(b, { ref: v }, { ref: from })} />
                   </label>
                 </div>
                 <div className="row spread">

@@ -185,7 +185,8 @@ to-dos and the day-by-day plan) without an LLM key.
    personal one), invite them by email, and create/move trips into it — every member of
    a room can see and edit every trip inside it, using their own LLM key. Two people can edit one plan
    at the same time: their changes are put together, and where both changed the same thing the app
-   shows both versions and asks.
+   shows both versions and asks. It asks as well before a text or an amount you typed, or the trip's
+   dates, replaces what somebody else has saved there since.
 
 ### Adding more people
 

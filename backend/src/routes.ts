@@ -300,6 +300,13 @@ api.get("/trips/:id", wrap((req, res) => {
   res.json({ ...b, todos, expenses, plan: latestPlan(Number(req.params.id)) });
 }));
 
+/** Which of these fields somebody else has changed since typing in them began (`was`: what they held then). */
+const changedMeanwhile = (fields: string[], now: Record<string, unknown>, body: any) => {
+  const same = (a: unknown, b: unknown) => String(a ?? "") === String(b ?? "");
+  const was = body.was ?? {};
+  return fields.filter((f) => f in was && !same(now[f], was[f]) && !same(now[f], body[f]));
+};
+
 api.put("/trips/:id", wrap((req, res) => {
   const id = Number(req.params.id);
   assertTripWrite(req.user.id, id);
@@ -308,10 +315,8 @@ api.put("/trips/:id", wrap((req, res) => {
   // `was`: what these fields held when typing in them began. What somebody else has written in one of
   // them since isn't replaced unseen: nothing is written, and the app asks first. An app from before
   // this sends no `was`, and its save counts as it always did.
-  const was = req.body.was ?? {};
   const now = db.prepare("SELECT * FROM trips WHERE id = ?").get(id) as Record<string, unknown>;
-  const same = (a: unknown, b: unknown) => (a ?? "") === (b ?? "");
-  const theirs = sets.filter((f) => f in was && !same(now[f], was[f]) && !same(now[f], req.body[f]));
+  const theirs = changedMeanwhile(sets, now, req.body);
   if (theirs.length) return void res.status(409).json({ error: "Somebody else changed this meanwhile.", fields: theirs, trip: now });
   if (sets.length) {
     db.prepare(`UPDATE trips SET ${sets.map((f) => `${f} = ?`).join(", ")} WHERE id = ?`)
@@ -401,6 +406,8 @@ for (const [name, spec] of Object.entries(children)) {
     if (!row) throw Object.assign(new Error("not found"), { status: 404 });
     assertTripWrite(req.user.id, row.trip_id);
     const cols = spec.fields.filter((f) => f in req.body);
+    const theirs = changedMeanwhile(cols, row, req.body); // as for the trip: the app asks first
+    if (theirs.length) return void res.status(409).json({ error: "Somebody else changed this meanwhile.", fields: theirs, now: row });
     if (cols.includes("leg_id")) assertCity(row.trip_id, req.body.leg_id);
     if (cols.length) {
       db.prepare(`UPDATE ${spec.table} SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`)

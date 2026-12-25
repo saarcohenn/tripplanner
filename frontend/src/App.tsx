@@ -6,6 +6,7 @@ import {
 import { api, onUnauthorized, quietly, type ReadOpts } from "./api";
 import { clearOfflineCopy, connection, OfflineError, probeServer, readOnly, useConnection } from "./connection";
 import { useDialog, useEscape } from "./popups";
+import { forgetForms } from "./forms";
 import { mayReplan } from "./plan";
 import { planStore, plans, usePlan } from "./planStore";
 import type { AppConfig, Notification, PlanJob, Trip, TripDetail, User } from "./types";
@@ -447,6 +448,7 @@ export default function App() {
     runs.current.forEach((r) => r.abort());
     setLost(0);
     forgetTrip();
+    forgetForms();
     await clearOfflineCopy();
     connection.fresh(); // the copy is gone: the next session must not open read-only "updating"
     bootFailedOffline.current = false;

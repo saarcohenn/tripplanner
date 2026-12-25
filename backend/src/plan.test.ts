@@ -170,6 +170,21 @@ test("trip details: what somebody else wrote in the same field meanwhile isn't r
   assert.equal((await put({ name: "Old app" })).body.name, "Old app");
 });
 
+test("a booking, a place, a to-do: the same", async () => {
+  const id = await newTrip();
+  const booking = (await call("POST", `/trips/${id}/bookings`, { title: "Hotel", cost: 100, notes: "theirs" })).body.id;
+  const put = (body: object) => call("PUT", `/bookings/${booking}`, body);
+  const refused = await put({ notes: "mine", was: { notes: "" } });
+  assert.deepEqual([refused.status, refused.body.fields, refused.body.now.notes], [409, ["notes"], "theirs"]);
+  assert.equal((await put({ notes: "mine", was: { notes: "theirs" } })).body.notes, "mine");
+  // The app sends what a field held as text, a price too.
+  assert.equal((await put({ cost: 120, was: { cost: "100" } })).body.cost, 120);
+  assert.equal((await put({ cost: 130, was: { cost: "100" } })).status, 409);
+  assert.equal((await put({ cost: null, was: { cost: "120" } })).body.cost, null);
+  assert.equal((await put({ cost: 90, was: { cost: "" } })).body.cost, 90);
+  assert.equal((await put({ notes: "old app" })).body.notes, "old app");
+});
+
 test("an app from before this, which sends no base, saves as it always did", async () => {
   const id = await newTrip();
   await call("PUT", `/trips/${id}/plan`, { plan: plan("one"), mode: "manual" });
