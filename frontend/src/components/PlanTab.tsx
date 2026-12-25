@@ -656,7 +656,9 @@ export default function PlanTab({
       )}
 
       {surveyOpen && (
-        <TransportSurvey legs={legs} bookings={bookings} onSet={setLegTransport} onClose={() => setSurveyOpen(false)} />
+        <TransportSurvey legs={legs} bookings={bookings} onClose={() => setSurveyOpen(false)}
+          // Refused, it closes: what's wrong is said on the page behind it.
+          onSet={(l, mode) => setLegTransport(l, mode).catch((e) => { if (e.status) setSurveyOpen(false); throw e; })} />
       )}
       {narrow && selectedPlace && (
         <Modal className="insight-sheet" label={selectedPlace.name} onClose={() => setSelected(null)}>

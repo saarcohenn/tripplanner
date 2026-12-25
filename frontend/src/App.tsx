@@ -131,6 +131,15 @@ function UnsavedPlan({ tripId, name, onOpen }: { tripId: number; /** Left out fo
   );
 }
 
+/** Above the page until it's tapped. */
+function WentWrong({ what, onClose }: { what: string; onClose: () => void }) {
+  return (
+    <div className="banner error icon-line" onClick={onClose}>
+      <TriangleAlert size={14} /> <Said>{what}</Said> <X size={14} />
+    </div>
+  );
+}
+
 export default function App() {
   const [authState, setAuthState] = useState<"checking" | "needsSetup" | "loggedOut" | "ready">("checking");
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -181,8 +190,14 @@ export default function App() {
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const [planJob, setPlanJob] = useState<PlanJob | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // What TripPlanner said no to. It's about what was just done, so it goes with the page, and with the
+  // next change that works.
+  const [refusal, setRefusal] = useState<string | null>(null);
+  useLayoutEffect(() => setRefusal(null), [userId, selectedId, tab]);
   const [menuOpen, setMenuOpen] = useState(false);
   const drawerRef = useDialog<HTMLDivElement>(menuOpen, () => setMenuOpen(false));
+  // The phone's menu, with a trip's bin in it, covers the notice that says why nothing changed.
+  useEffect(() => setMenuOpen(false), [conn.nudge, conn.unsure]);
   // index.html already resolved and stamped this before first paint (avoiding a light-mode
   // flash); read it back rather than recomputing, so the two can never disagree.
   const [theme, setTheme] = useState<"light" | "dark">(
@@ -219,15 +234,40 @@ export default function App() {
   // doesn't fire again for the same job.
   const handledJobRef = useRef<string | null>(null);
 
+  // Two reads of one thing can be out at once, and the older one's answer can come last: late, it would put
+  // back what a save has replaced since. So they're numbered as they're sent, and nothing asked for before
+  // what's on screen (`list`, `trip`) replaces it.
+  const order = useRef({ sent: 0, list: 0, trip: 0 });
   // The loaders resolve to whether their answer was live (false: it came from the copy).
   const loadTrips = useCallback(async (opts?: ReadOpts) => {
+    const no = ++order.current.sent;
     const { data: t, savedAt } = await api.read<Trip[]>("/trips", { ...opts, shows: "list" });
+    if (no < order.current.list) return savedAt == null;
+    if (savedAt == null) order.current.list = no;
     setTrips(t);
     // Back on the trip from before a reload or relaunch if it's still listed, else the newest.
     const saved = savedTrips(userId).find((id) => t.some((x) => x.id === id));
     setSelectedId((cur) => cur ?? saved ?? t[0]?.id ?? null);
     return savedAt == null;
   }, [userId]);
+
+  // Lost, a read nobody asked for leaves something old on screen without a sign of it. `lost` is the number of
+  // the newest one: it's asked for again with the tries below, until one sent after it gets through.
+  const [lost, setLost] = useState(0);
+  const behind = lost > 0;
+  /** What reads sent from now on have to say about that. */
+  const reading = useCallback(() => {
+    const no = ++order.current.sent;
+    return {
+      gotThrough: () => setLost((l) => (l > no ? l : 0)),
+      gotLost: () => setLost((l) => Math.max(l, no)),
+    };
+  }, []);
+  /** The trip list, after a change to it. */
+  const rereadTrips = useCallback(async () => {
+    const { gotLost } = reading();
+    await quietly(loadTrips).catch((e) => { gotLost(); throw e; });
+  }, [loadTrips, reading]);
 
   // A trip that couldn't be opened for want of a connection and isn't in the copy either (only
   // trips opened with signal are kept), so the page can say that rather than "select a trip".
@@ -248,17 +288,22 @@ export default function App() {
     // isn't shown either, but how it ends still counts: it's newer news about the connection than
     // the picked trip's answer.
     let abandoned = false;
-    const dropped = () => abandoned || pickedRef.current !== selectedId;
+    const no = ++order.current.sent;
+    const letGo = () => abandoned || !!opts?.abandoned?.();
+    const dropped = () => letGo() || pickedRef.current !== selectedId;
     let wake = () => {};
     const switched = new Promise<null>((resolve) => { wake = () => { abandoned = true; resolve(null); }; });
-    const read = api.read<TripDetail>(`/trips/${selectedId}`, { ...opts, shows: "trip", abandoned: () => abandoned });
+    const read = api.read<TripDetail>(`/trips/${selectedId}`, { ...opts, shows: "trip", abandoned: letGo });
     repicked.current.add(wake);
     try {
       const answer = await Promise.race([read, switched]);
       if (answer === null || dropped()) { abandoned = true; read.catch(() => {}); return null; }
       const { data, savedAt } = answer;
-      // First, so the plan is the live one by the time anything can be edited (connection.fresh()).
+      // First, so the plan is the live one by the time anything can be edited (connection.fresh()). It
+      // knows an older one by itself.
       planStore(selectedId).adopt(data.plan ?? null);
+      if (no < order.current.trip) return savedAt == null;
+      if (savedAt == null) order.current.trip = no;
       setDetail(data);
       setUnkeptTrip(null);
       return savedAt == null;
@@ -278,15 +323,16 @@ export default function App() {
       // the live trip list decides what opens instead, never this trip again.
       setDetail(null);
       forgetTrip((_, trip) => trip === selectedId);
+      planStore(selectedId).discard(); // a change to its plan can't be saved any more, so nothing waits for that
       setError("That trip was deleted or is no longer shared with you.");
       setSelectedId(null);
-      await loadTrips().catch(() => {});
+      await rereadTrips().catch(() => {});
       setSelectedId((cur) => (cur === selectedId ? null : cur));
       return true;
     } finally {
       repicked.current.delete(wake);
     }
-  }, [selectedId, loadTrips]);
+  }, [selectedId, rereadTrips]);
   const latestLoadDetail = useRef(loadDetail);
   useLayoutEffect(() => { latestLoadDetail.current = loadDetail; }, [loadDetail]);
 
@@ -346,16 +392,24 @@ export default function App() {
       : `via ${t.room_name}`;
   }
 
+  /** Reads what's on screen again when nobody asked for that, so losing it doesn't lock the page in use. */
+  const refreshQuietly = useCallback(async () => {
+    const { gotThrough, gotLost } = reading();
+    await quietly((opts) => Promise.all([loadTrips(opts), loadDetail(opts)])).then(gotThrough, (e) => { gotLost(); throw e; });
+  }, [loadTrips, loadDetail, reading]);
+
   /** Call after any mutation: refresh data; the plan-watcher effect below reacts to version drift. */
   const refresh = useCallback(async () => {
-    await Promise.all([loadTrips(), loadDetail()]);
-  }, [loadTrips, loadDetail]);
-
-  /** The same when nobody asked for it, so losing it doesn't lock the page in use. */
-  const refreshQuietly = useCallback(
-    () => quietly((opts) => Promise.all([loadTrips(opts), loadDetail(opts)])),
-    [loadTrips, loadDetail],
-  );
+    setRefusal(null);
+    try {
+      await refreshQuietly();
+    } catch (e) {
+      if (e instanceof OfflineError) throw e;
+      // The change was saved, only the read after it went wrong: that isn't a refusal, so it isn't passed on as one.
+      showError(e);
+      throw new Error((e as Error).message);
+    }
+  }, [refreshQuietly]);
 
   // Plan saves outlive the page they were made on (planStore.ts), so reading the trip again after
   // one happens here. A trip left meanwhile is read only for its copy, kept for the road.
@@ -372,18 +426,26 @@ export default function App() {
     const refused = ({ reason }: PromiseRejectionEvent) => {
       const { status, message } = (reason ?? {}) as { status?: number; message?: string };
       if (!status || status === 401) return; // a crash, or the session ended: each has its own way
-      setError(message === "not found" ? "That was deleted in the meantime, so nothing was saved." : message || "That wasn't saved.");
-      if (status === 403 || status === 404) loadDetail().catch(() => {}); // what's still there, and still yours
+      setMenuOpen(false); // it covers this too
+      setRefusal(message === "not found" ? "That was deleted in the meantime, so nothing was saved."
+        : status !== 500 && message ? message : "That didn't work. Try again.");
+      if (status === 403 || status === 404) refreshQuietly().catch(() => {}); // what's still there, and still yours
     };
     window.addEventListener("unhandledrejection", refused);
     return () => window.removeEventListener("unhandledrejection", refused);
-  }, [loadDetail]);
+  }, [refreshQuietly]);
 
   // Set when the sign-in check failed for want of a connection (and with no copy to open instead).
   const bootFailedOffline = useRef(false);
+  /** The catch-ups that still wait for an answer. */
+  const runs = useRef(new Set<AbortController>());
 
   /** The session is over (logout, a 401, a signed-out /auth/me): nothing of it stays on the phone. */
   const signedOut = useCallback(async () => {
+    // A late answer to something asked for before this would put this account back on screen.
+    order.current.list = order.current.trip = ++order.current.sent;
+    runs.current.forEach((r) => r.abort());
+    setLost(0);
     forgetTrip();
     await clearOfflineCopy();
     connection.fresh(); // the copy is gone: the next session must not open read-only "updating"
@@ -396,6 +458,7 @@ export default function App() {
     setNotifications([]);
     setUnreadCount(0);
     setCurrentUser(null);
+    setError(null);
     setAuthState("loggedOut");
   }, []);
   useEffect(() => onUnauthorized(() => { void signedOut(); }), [signedOut]);
@@ -455,13 +518,21 @@ export default function App() {
   const catchUp = useCallback((): Promise<void> => {
     if (catching.current) return catching.current;
     // One read that never gets its answer held up every later try, and with them all editing: after 15 s
-    // the next try starts afresh. This one still counts if it comes through after all.
+    // the next try starts afresh. This one still counts if it comes through after all, within a minute and before
+    // a later one: from then on how it ends says nothing any more (failing, it put the app back offline).
     const longEnough = new Promise<void>((r) => window.setTimeout(r, 15_000));
+    const out = new AbortController();
+    const opts: ReadOpts = { signal: out.signal, abandoned: () => out.signal.aborted };
+    runs.current.add(out);
+    const end = window.setTimeout(() => out.abort(), 60_000);
     const run = Promise.race([longEnough, (async () => {
       if (authState === "ready") {
+        const { gotThrough, gotLost } = reading();
+        gotLost(); // until it has come through
         const [me, tripsLive, tripLive] = await Promise.all([
-          api.read<{ user: User | null }>("/auth/me"), loadTrips(), loadDetail(),
+          api.read<{ user: User | null }>("/auth/me", opts), loadTrips(opts), loadDetail(opts),
         ]);
+        if (out.signal.aborted) return;
         if (!me.data.user) return void (await signedOut()); // the session ended while away
         // Who is signed in comes only from a live answer: the copy keeps none of the LLM settings,
         // and an open Profile would show its blanks and save them over the real ones. And only
@@ -473,17 +544,22 @@ export default function App() {
         // that read is let go too (another pick while it was out), a few times at most.
         let openLive = pickedRef.current === selectedId ? tripLive : null;
         for (let tries = 0; openLive === null && tries < 3; tries++) openLive = await latestLoadDetail.current();
-        if (live && tripsLive && openLive) setCaughtUp((n) => n + 1);
+        if (live && tripsLive && openLive) {
+          runs.current.forEach((r) => { if (r !== out) r.abort(); });
+          gotThrough();
+          setCaughtUp((n) => n + 1);
+        }
         loadNotifications().catch(() => {});
         void loadAppConfig();
       } else if (authState === "loggedOut" && bootFailedOffline.current) {
         await checkSession();
       }
-    })()]).catch(() => { /* not back yet, or the server erred: the next try */ })
+    })().finally(() => { window.clearTimeout(end); runs.current.delete(out); })])
+      .catch(() => { /* not back yet, or the server erred: the next try */ })
       .finally(() => { catching.current = null; });
     catching.current = run;
     return run;
-  }, [authState, selectedId, loadTrips, loadDetail, loadNotifications, loadAppConfig, signedOut, checkSession]);
+  }, [authState, selectedId, loadTrips, loadDetail, reading, loadNotifications, loadAppConfig, signedOut, checkSession]);
 
   // Every way back from offline catches up, not only Retry: an answer from the server (the probe,
   // or any request) clears `offline`, and this notices.
@@ -494,14 +570,18 @@ export default function App() {
     if (was && !conn.offline) void catchUp();
   }, [conn.offline, catchUp]);
 
-  /** Retry: is TripPlanner there? Online already but still on the copy, it catches up too. */
+  /** Retry: is TripPlanner there? Online already but still on the copy, or on something old, it catches up too. */
+  const asking = useRef<Promise<void> | null>(null); // one at a time: a read that hangs may take longer than the next try
   const retryNow = useCallback(async () => {
-    const up = await probeServer();
-    if (up && connection.get().copyFrom != null) await catchUp();
-  }, [catchUp]);
+    if (!(await probeServer())) return;
+    if (connection.get().copyFrom != null) await catchUp();
+    else if (behind) {
+      await (catching.current ?? (asking.current ??= refreshQuietly().catch(() => {}).finally(() => { asking.current = null; })));
+    }
+  }, [catchUp, behind, refreshQuietly]);
   // While away, try on our own: every 20 s, when the phone says it's back online, and when the app
   // comes back to the front (an installed iPhone app has no reload). navigator.onLine is a hint.
-  const away = conn.offline || conn.copyFrom != null;
+  const away = conn.offline || conn.copyFrom != null || (behind && authState === "ready");
   useEffect(() => {
     if (!away || authState === "checking") return;
     const retry = () => { void retryNow(); };
@@ -518,7 +598,8 @@ export default function App() {
 
   // Back after half a minute or more in the background: the trip may have moved on. The event stream
   // says so about the plan, but only once the phone has noticed that the old connection is dead.
-  const hiddenAt = useRef<number | null>(null);
+  // Opened in a tab at the back, it has been there since then.
+  const hiddenAt = useRef<number | null>(document.visibilityState === "hidden" ? Date.now() : null);
   useEffect(() => {
     if (authState !== "ready") return;
     const onVisibility = () => {
@@ -605,7 +686,7 @@ export default function App() {
         // A new plan is read like somebody else's save: asked for again until it's here. A new review
         // comes with the plan it's about.
         if (job.status === "done" && job.kind === "plan") planStore(selectedId).announced({ id: job.plan_id!, revision: 1 });
-        else if (job.status === "done") void quietly(loadDetail).catch(() => {});
+        else if (job.status === "done") void refreshQuietly().catch(() => {});
         else if (job.status === "error") setError(job.error || "Generation failed.");
       });
       // Somebody saved the plan (or did while this phone wasn't connected).
@@ -631,7 +712,7 @@ export default function App() {
       window.clearTimeout(again);
       es?.close();
     };
-  }, [selectedId, loadDetail]);
+  }, [selectedId, refreshQuietly]);
 
   const busy = planJob?.status !== "running" ? null
     : planJob.kind === "advisor" ? "Re-analyzing plan…"
@@ -658,14 +739,17 @@ export default function App() {
     return () => { if (replanTimer.current) window.clearTimeout(replanTimer.current); };
   }, [planOutdated, autoReplan, llmReady, busy, ro, change, replanFailed, generatePlan]);
 
+  /** Another trip: what was refused in this one says nothing about it. */
+  const pick = (id: number) => { setError(null); setSelectedId(id); };
+
   // Read-only, these say so before asking anything (prompt, confirm) that couldn't be acted on.
   async function createTrip() {
     if (readOnly(connection.get())) return connection.blocked();
     const name = window.prompt("Trip name?");
     if (!name) return;
     const t = await api.add<Trip>("/trips", { name });
-    await loadTrips();
-    setSelectedId(t.id);
+    await rereadTrips().catch(() => {}); // it's there: the list is asked for again until it says so
+    pick(t.id);
     setTab("Overview");
   }
 
@@ -674,7 +758,7 @@ export default function App() {
     if (!window.confirm("Delete this trip and everything in it?")) return;
     await api.del(`/trips/${id}`);
     setSelectedId(null);
-    await loadTrips();
+    await rereadTrips().catch(() => {}); // it's gone: the list is asked for again until it says so
   }
 
   // A page's code starts downloading on touch-down. Read-only, only for the pages that open then.
@@ -740,7 +824,7 @@ export default function App() {
         <ul className="trip-list">
           {trips.map((t) => (
             <li key={t.id} className={t.id === selectedId ? "active" : ""}>
-              <button className="trip-name" onClick={() => setSelectedId(t.id)} dir="auto">
+              <button className="trip-name" onClick={() => pick(t.id)} dir="auto">
                 <span className="trip-name-row">
                   <span
                     className={`stage-dot ${t.stage === "planned" ? "planned" : ""}`}
@@ -802,7 +886,7 @@ export default function App() {
             {trips.map((t) => (
               <div className="drawer-trip" key={t.id}>
                 <button className={t.id === selectedId ? "drawer-item active" : "drawer-item"} dir="auto"
-                  onClick={() => { setSelectedId(t.id); setMenuOpen(false); }}>
+                  onClick={() => { pick(t.id); setMenuOpen(false); }}>
                   <span className="trip-name-row">
                     <span
                       className={`stage-dot ${t.stage === "planned" ? "planned" : ""}`}
@@ -814,10 +898,9 @@ export default function App() {
                     <span className="trip-shared-badge" title={sharedLabel(t)!}>{sharedLabel(t)}</span>
                   )}
                 </button>
-                {/* Read-only, the drawer closes, so the notice that explains is in view. */}
                 <button className={`trip-del${unavailable(ro)}`} title="Delete trip" aria-label={`Delete ${t.name}`}
                   aria-disabled={ro || undefined}
-                  onClick={() => { if (ro) setMenuOpen(false); void deleteTrip(t.id); }}><Trash2 size={14} /></button>
+                  onClick={() => deleteTrip(t.id)}><Trash2 size={14} /></button>
               </div>
             ))}
             <button className={`drawer-item${unavailable(ro)}`} aria-disabled={ro || undefined}
@@ -855,11 +938,8 @@ export default function App() {
         </nav>
 
         <OfflineBanner onRetry={retryNow} />
-        {error && (
-          <div className="banner error icon-line" onClick={() => setError(null)}>
-            <TriangleAlert size={14} /> <span className="grow">{error}</span> <X size={14} />
-          </div>
-        )}
+        {error && <WentWrong key={error} what={error} onClose={() => setError(null)} />}
+        {refusal && <WentWrong key={refusal} what={refusal} onClose={() => setRefusal(null)} />}
         {busy && (
           <div className="banner busy icon-line">
             <Hourglass size={14} className="spin-slow" /> {busy}
@@ -867,7 +947,7 @@ export default function App() {
         )}
         {trips.map((t) => (t.id !== selectedId || tab !== "Plan") && (
           <UnsavedPlan key={t.id} tripId={t.id} name={t.id === selectedId ? undefined : t.name}
-            onOpen={() => { setSelectedId(t.id); setTab("Plan"); }} />
+            onOpen={() => { pick(t.id); setTab("Plan"); }} />
         ))}
         {planOutdated && !busy && detail && !APP_TABS.includes(tab) && (
           <div className="banner warn">
@@ -893,7 +973,7 @@ export default function App() {
         {tab === "Import" ? (
           <ImportTab
             trips={trips} selectedId={selectedId} llmReady={llmReady} refresh={refresh}
-            onImported={async (tripId) => { await loadTrips(); setSelectedId(tripId); setTab("Overview"); }}
+            onImported={async (tripId) => { await rereadTrips().catch(() => {}); pick(tripId); setTab("Overview"); }}
           />
         ) : tab === "Sharing" ? (
           <RoomsTab currentUser={currentUser!} />
@@ -911,7 +991,7 @@ export default function App() {
                   phone yet. Open it once with signal to keep it.
                 </span>
               </p>
-              {keptTrip && <button onClick={() => setSelectedId(keptTrip.id)}>Back to <bdi>{keptTrip.name}</bdi></button>}
+              {keptTrip && <button onClick={() => pick(keptTrip.id)}>Back to <bdi>{keptTrip.name}</bdi></button>}
             </div>
           ) : (
             <p className="hint pad">Select or create a trip.</p>

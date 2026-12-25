@@ -381,11 +381,18 @@ export const plans = {
   },
 };
 
+let reloading = false;
 /** Every Reload button. A change to the plan would go with the page, so it's saved first, and if that
- *  can't be done, that is said. */
+ *  can't be done, that is said: once, however often it's tapped during the few seconds the save is given. */
 export async function reloadApp() {
-  if (await plans.settled()
-    || window.confirm("Your last change to the plan isn't saved yet, and reloading loses it. Reload anyway?")) window.location.reload();
+  if (reloading) return;
+  reloading = true;
+  try {
+    if (await plans.settled()
+      || window.confirm("Your last change to the plan isn't saved yet, and reloading loses it. Reload anyway?")) window.location.reload();
+  } finally {
+    reloading = false;
+  }
 }
 
 connection.subscribe(() => stores.forEach((s) => s.resume()));

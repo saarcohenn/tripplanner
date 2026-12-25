@@ -177,6 +177,7 @@ export default function SettingsTab({ currentUser, onSaved }: {
   }, [settings]);
 
   async function save() {
+    setStatus(null); // refused, the last one's "Saved." would stand beside what went wrong
     await api.put("/settings", { google_maps_api_key: gmapsKey });
     await Promise.all([reload(), onSaved()]);
     setStatus("Saved.");

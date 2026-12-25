@@ -190,7 +190,7 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
     if (!form.title) return;
     await api.add(`/trips/${trip.id}/bookings`, {
       ...form,
-      leg_id: form.leg_id === "" ? null : form.leg_id,
+      leg_id: legs.some((l) => l.id === form.leg_id) ? form.leg_id : null, // a city deleted since shows as "Trip-wide"
       date: form.date || null,
       end_date: form.end_date || null,
       cost: form.cost === "" ? null : Number(form.cost),

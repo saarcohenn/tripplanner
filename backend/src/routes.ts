@@ -370,6 +370,12 @@ const children: Record<string, ChildSpec> = {
     planIgnores: ["leg_id", "ref", "url", "cost", "currency", "paid_date"] },
 };
 
+/** Somebody may have deleted the city since the page read the trip. */
+const assertCity = (tripId: number, legId: unknown) => {
+  if (legId == null || db.prepare("SELECT 1 FROM legs WHERE id = ? AND trip_id = ?").get(legId, tripId)) return;
+  throw Object.assign(new Error("That city was deleted in the meantime, so this wasn't saved."), { status: 404 });
+};
+
 for (const [name, spec] of Object.entries(children)) {
   api.post(`/trips/:tripId/${name}`, wrap(once((req, res) => {
     const tripId = Number(req.params.tripId);
@@ -381,6 +387,7 @@ for (const [name, spec] of Object.entries(children)) {
       body.seq = (db.prepare("SELECT COALESCE(MAX(seq), -1) + 1 AS n FROM legs WHERE trip_id = ?").get(tripId) as { n: number }).n;
     }
     const cols = spec.fields.filter((f) => f in body);
+    if (cols.includes("leg_id")) assertCity(tripId, body.leg_id);
     const r = db.prepare(
       `INSERT INTO ${spec.table} (trip_id${cols.map((c) => `, ${c}`).join("")}) VALUES (?${", ?".repeat(cols.length)})`
     ).run(tripId, ...cols.map((c) => cellValue(c, body[c])));
@@ -394,6 +401,7 @@ for (const [name, spec] of Object.entries(children)) {
     if (!row) throw Object.assign(new Error("not found"), { status: 404 });
     assertTripWrite(req.user.id, row.trip_id);
     const cols = spec.fields.filter((f) => f in req.body);
+    if (cols.includes("leg_id")) assertCity(row.trip_id, req.body.leg_id);
     if (cols.length) {
       db.prepare(`UPDATE ${spec.table} SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`)
         .run(...cols.map((c) => cellValue(c, req.body[c])), id);

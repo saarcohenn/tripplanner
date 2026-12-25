@@ -3,7 +3,7 @@ import {
   BedDouble, Clock, CloudOff, Flame, Hourglass, RefreshCw, Sparkles, Sunrise, TrainFront, TriangleAlert,
   Wallet, Wind,
 } from "lucide-react";
-import { api } from "../api";
+import { api, peek } from "../api";
 import { connection, OfflineError, readOnly, useConnection } from "../connection";
 import { planStore } from "../planStore";
 import type { DayAdvice, DayAdviceResult, PlanDay } from "../types";
@@ -56,9 +56,9 @@ export default function DayAdvisor({ tripId, day, llmReady }: {
     setAt(null);
     setError(null);
     setNotKept(false);
-    api.get<DayAdviceResult>(`/trips/${tripId}/plan/day-advice?day_id=${encodeURIComponent(day.id)}`)
+    peek<DayAdviceResult>(`/trips/${tripId}/plan/day-advice?day_id=${encodeURIComponent(day.id)}`)
       .then((r) => { if (live) { setAdvice(r.advice); setStale(r.stale); setAt(r.generated_at); } })
-      .catch((e) => { if (live && e instanceof OfflineError) setNotKept(true); /* else: no read yet, the normal case */ });
+      .catch((e) => { if (live && e instanceof OfflineError && connection.get().offline) setNotKept(true); /* else: no read yet, the normal case */ });
     return () => { live = false; };
   }, [tripId, day.id, attempt]);
 

@@ -287,7 +287,7 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
   async function doAdd() {
     await api.add(`/trips/${trip.id}/places`, {
       ...form,
-      leg_id: form.leg_id === "" ? null : form.leg_id,
+      leg_id: legs.some((l) => l.id === form.leg_id) ? form.leg_id : null, // not a city deleted since
       lat: picked?.lat ?? null,
       lng: picked?.lng ?? null,
       google_place_id: picked?.google_place_id || "",

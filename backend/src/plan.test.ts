@@ -135,6 +135,28 @@ test("of each app the plan keeps only the last save's name, so a hundred by some
   assert.equal(await put("c-1"), "a-2 b-120 c-1");
 });
 
+test("a city deleted in the meantime: whatever was going there says so, and nothing is stored", async () => {
+  const id = await newTrip();
+  const add = async (kind: string, body: object, trip = id) => (await call("POST", `/trips/${trip}/${kind}`, body)).body.id;
+  const gone = await add("legs", { city: "Rome" });
+  const place = await add("places", { name: "Forum", leg_id: gone });
+  await call("DELETE", `/legs/${gone}`);
+  const elsewhere = await add("legs", { city: "Oslo" }, await newTrip());
+  const all = () => ["places", "expenses", "bookings"].map((t) => db.prepare(`SELECT * FROM ${t} WHERE trip_id = ?`).all(id));
+  const was = all();
+  for (const leg_id of [gone, elsewhere]) {
+    for (const [method, url, body] of [
+      ["POST", `/trips/${id}/expenses`, { title: "Lunch", amount: 9 }], ["POST", `/trips/${id}/bookings`, { title: "Hotel" }],
+      ["POST", `/trips/${id}/places`, { name: "Trevi" }], ["PUT", `/places/${place}`, { name: "Moved" }],
+    ] as const) {
+      const r = await call(method, url, { ...body, leg_id });
+      assert.deepEqual([r.status, r.body.error], [404, "That city was deleted in the meantime, so this wasn't saved."], `${method} ${url}`);
+    }
+  }
+  assert.deepEqual(all(), was);
+  assert.equal((await call("PUT", `/places/${place}`, { leg_id: null })).status, 200);
+});
+
 test("trip details: what somebody else wrote in the same field meanwhile isn't replaced unseen", async () => {
   const id = await newTrip();
   const put = (body: object) => call("PUT", `/trips/${id}`, body);

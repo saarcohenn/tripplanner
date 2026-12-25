@@ -16,7 +16,7 @@ const vite = await createServer({
   root: new URL("..", import.meta.url).pathname, configFile: false, appType: "custom", logLevel: "error",
   server: { middlewareMode: true, watch: null, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true, include: [] },
 });
-const { planStore, plans } = await vite.ssrLoadModule("/src/planStore.ts");
+const { planStore, plans, reloadApp } = await vite.ssrLoadModule("/src/planStore.ts");
 const { mayReplan } = await vite.ssrLoadModule("/src/plan.ts");
 const { connection } = await vite.ssrLoadModule("/src/connection.ts");
 after(() => vite.close());
@@ -128,6 +128,20 @@ test("put away with the cursor in a list and nothing typed: that list isn't swap
   s.release();
   await pass(1000);
   assert.deepEqual(s.view.doc.days[0].items, [{ title: "theirs" }]);
+});
+
+test("Reload tapped again and again while a save hangs: it asks once", async () => {
+  const s = open();
+  let questions = 0;
+  window.confirm = () => { questions++; return false; };
+  line = () => new Promise(() => {});
+  type(s, 1, "mine");
+  for (let i = 0; i < 3; i++) { void reloadApp(); await pass(800); }
+  await pass(5000);
+  assert.equal(questions, 1);
+  void reloadApp();
+  await pass(5000);
+  assert.equal(questions, 2, "and it can be tapped again after a no");
 });
 
 test("a save made on an older version: both changes end up stored, and nobody is asked", async () => {

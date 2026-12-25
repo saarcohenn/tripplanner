@@ -150,7 +150,7 @@ export default function ExpensesTab({ detail, refresh, homeCurrency }: {
     await api.add(`/trips/${trip.id}/expenses`, {
       ...form,
       amount: Number(form.amount),
-      leg_id: form.leg_id === "" ? null : form.leg_id,
+      leg_id: legs.some((l) => l.id === form.leg_id) ? form.leg_id : null, // a city deleted since shows as "Trip-wide"
       date: form.date || null,
     });
     setForm((f) => emptied(f, form, ["title", "amount", "notes"]));

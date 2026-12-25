@@ -1,4 +1,4 @@
-import { clearOfflineCopy, connection, isJson, OfflineError, probeServer, statusOf, type Shown } from "./connection";
+import { clearOfflineCopy, connection, isJson, OfflineError, probeServer, readOnly, statusOf, type Shown } from "./connection";
 
 export type ReadOpts = {
   /**
@@ -226,6 +226,10 @@ export const api = {
     return r.data;
   }),
 };
+
+/** A read nobody asked for that comes with opening a day or a stop: losing it mustn't close the day being edited.
+ *  Offline, the copy will do. */
+export const peek = <T>(url: string) => (readOnly() ? api.get<T>(url) : quietly((opts) => api.get<T>(url, opts)));
 
 export function gmapsLink(p: { gmaps_url?: string; lat: number | null; lng: number | null; name: string }) {
   if (p.gmaps_url) return p.gmaps_url;

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Clock, CloudOff, ExternalLink, Hourglass, Lightbulb, RefreshCw, ScrollText, Sparkles, TriangleAlert, X,
 } from "lucide-react";
-import { api, gmapsLink } from "../api";
+import { api, gmapsLink, peek } from "../api";
 import { connection, OfflineError, readOnly, useConnection } from "../connection";
 import type { Place, PlaceInsight } from "../types";
 
@@ -37,12 +37,12 @@ export default function PlaceInsightPanel({ place, city, llmReady, onClose }: {
     setData(null);
     setError(null);
     setNotKept(false);
-    api.get<Loaded>(`/places/${place.id}/insight`)
+    peek<Loaded>(`/places/${place.id}/insight`)
       .then((r) => { if (live) setData(r); })
       .catch((e) => {
         if (!live) return;
         setData({ insight: null, generated_at: null });
-        setNotKept(e instanceof OfflineError);
+        setNotKept(e instanceof OfflineError && connection.get().offline);
       });
     return () => { live = false; };
   }, [place.id, attempt]);

@@ -305,7 +305,11 @@ async function networkFirst(event, key) {
   // Past the browser's HTTP cache, which never keeps an API answer anyway: there (in Chrome at
   // least) a second read of the same URL waits for the first one's answer before it even sets out,
   // so a refresh right after an app start served from the copy would sit through both on one bar.
-  const network = fetch(req, { cache: "no-store" })
+  // Given up after a minute: the page can't stop a request that goes through here, and over HTTP/1.1
+  // six that hang leave no connection for anything else.
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 60_000);
+  const network = fetch(req, { cache: "no-store", signal: stop.signal })
     .then((res) => (etag && res.status === 304 ? unchanged(key, held, gen, sent) : keep(key, res, gen, sent)));
   const boot = event.request.headers.has("x-tp-boot");
   const weak = boot && Date.now() < weakUntil;
