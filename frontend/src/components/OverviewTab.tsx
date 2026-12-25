@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, GripVertical } from "lucide-react";
 import { airportCode } from "../airports";
 import { api } from "../api";
 import { readOnly, useConnection } from "../connection";
-import { emptied, keptForms, saveField } from "../forms";
+import { emptied, keepForm, leaveForm, putOver, saveField, tripForm, type TripForm } from "../forms";
 import type { Leg, Trip, TripDetail } from "../types";
 import BoardingPass from "./BoardingPass";
 import TodayCard from "./TodayCard";
@@ -68,20 +68,17 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
   // ink, and hides the buttons that would save (fieldset.ro-lock in styles.css). Expanding a leg
   // still works.
   const ro = readOnly(useConnection());
-  const kept = keptForms.get(trip.id);
-  const [form, setForm] = useState(kept?.form ?? { ...trip });
   // The form follows the trip on screen (the copy first, the live trip after it, then whatever
   // somebody else saves), field by field: anything typed here and not saved yet is kept. `from`: what
   // those fields held when the typing began (saveTrip).
-  const [seed, setSeed] = useState(kept?.seed ?? { detail, from: trip });
-  const open = useRef(true);
-  useEffect(() => {
-    keptForms.delete(trip.id);
-    open.current = true;
-    return () => { open.current = false; };
-  }, [trip.id]);
+  const [kept] = useState(() => tripForm(detail));
+  const [form, setForm] = useState(kept.form);
+  const [seed, setSeed] = useState(kept.seed);
+  useLayoutEffect(() => { kept.form = form; kept.seed = seed; });
+  useEffect(() => () => leaveForm(kept), [kept]);
+  const typed = changed(form, seed.from);
   if (detail !== seed.detail) {
-    const now = { ...trip, ...only(form, changed(form, seed.detail.trip)) };
+    const now = { ...trip, ...only(form, typed) };
     setForm(now);
     setSeed({ detail, from: { ...trip, ...only(seed.from, changed(now, trip)) } });
   }
@@ -93,8 +90,6 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
   const [dragId, setDragId] = useState<number | null>(null);
   const [overId, setOverId] = useState<number | null>(null);
 
-  // What this page has sent, in order, each with the trip it was typed over.
-  const sent = useRef<{ mine: Partial<Trip>; over: Trip }[]>([]);
   const budget = useRef<HTMLInputElement>(null);
   async function saveTrip() {
     // "100-150" reads as an empty budget, and would have cleared it.
@@ -102,30 +97,39 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
     // Only what was changed here: somebody else may have changed the rest since it was read. And with
     // what was there before, so what they wrote in the same field meanwhile isn't replaced unseen.
     // Compared too with what was sent since then: typed back to what it was, a field has changed all the same.
-    const asSent: Trip = Object.assign({ ...trip }, ...sent.current.filter((s) => s.over === trip).map((s) => s.mine));
+    const { sent } = kept;
+    let known = kept.stored; // before this one goes out: its answer can come after a later one's
+    const asSent: Trip = Object.assign({ ...trip }, ...sent.filter((s) => s.over === trip).map((s) => s.mine));
     const fields = [...new Set([...changed(form, trip), ...changed(form, asSent)])];
     const mine = only(stored(form), fields);
-    const turn = sent.current.push({ mine, over: trip }) - 1;
-    const send = async (was: Trip) => {
-      await api.put(`/trips/${trip.id}`, { ...mine, was: only(was, fields) });
-      setSeed((s) => ({ ...s, from: { ...s.from, ...mine } }));
-    };
-    try {
-      await send(seed.from);
-    } catch (e) {
-      const { status, body } = e as { status?: number; body?: { fields?: Field[]; trip?: Trip } };
-      if (status !== 409 || !body?.fields || !body.trip) throw e;
-      const now = stored(body.trip);
-      // When this page sent what the trip holds now: -1 if it's somebody else's.
-      const own = (f: Field) => sent.current.map((s) => f in s.mine && s.mine[f] === now[f]).lastIndexOf(true);
-      if (body.fields.some((f) => own(f) > turn)) return refresh(); // a later save overtook this one, and is the one that counts
-      const theirs = shown(body.trip, body.fields.filter((f) => own(f) < 0));
+    const turn = sent.push({ mine, over: trip }) - 1;
+    keepForm(kept);
+    const done = await putOver(`/trips/${trip.id}`, mine, only(seed.from, fields), (row, differ) => {
+      const saved = row as unknown as Trip;
+      const now = stored(saved);
+      // When this form sent what the trip holds now: -1 if it's somebody else's. So is one from before the
+      // last that was stored: they have put it back.
+      const own = (f: Field) => sent.map((s) => f in s.mine && s.mine[f] === now[f]).lastIndexOf(true);
+      const last = (f: Field) => sent.map((s, i) => f in s.mine && i <= known).lastIndexOf(true);
+      const others = differ as Field[];
+      if (others.some((f) => own(f) > turn)) return null; // a later save overtook this one, and is the one that counts
+      const theirs = shown(saved, others.filter((f) => own(f) < Math.max(0, last(f))));
       // The question first: under a long note of theirs it would be out of sight.
       if (theirs && !window.confirm(`Somebody else changed this in "${trip.name}" meanwhile. Replace it with yours? If not, nothing is saved, and yours stays in the form.\n\n${theirs}`)) {
-        if (!open.current) keptForms.set(trip.id, { form, seed });
-        return refresh();
+        kept.givenUp = turn;
+        return null;
       }
-      await send(body.trip);
+      known = Math.max(known, ...others.map(own));
+      return only(saved, fields);
+    }).catch((e) => {
+      if (e.status === 403 || e.status === 404) kept.givenUp = turn; // view-only, or deleted: trying again won't help
+      throw e;
+    });
+    if (done && turn > kept.stored) {
+      kept.stored = turn;
+      const nowStored = (s: TripForm["seed"]) => ({ ...s, from: { ...s.from, ...mine } });
+      kept.seed = nowStored(kept.seed); // for when this page is left by now
+      setSeed(nowStored);
     }
     await refresh();
   }
@@ -234,7 +238,11 @@ export default function OverviewTab({ detail, refresh, onOpenPlan }: {
       <label className="block">Notes
         <textarea dir="auto" rows={3} value={form.notes ?? ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
       </label>
-      <button className="primary" onClick={saveTrip}>Save trip</button>
+      <div className="row">
+        <button className="primary" onClick={saveTrip}>Save trip</button>
+        {/* Also after a save that didn't work: what's typed stays here, and looked like the trip's own. */}
+        {typed.length > 0 && <span className="hint">Not saved yet</span>}
+      </div>
       </fieldset>
       </section>
 

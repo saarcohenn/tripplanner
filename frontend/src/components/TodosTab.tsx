@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { PartyPopper, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { saveField } from "../forms";
@@ -12,10 +12,12 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
   const [text, setText] = useState("");
   const [cat, setCat] = useState("general");
   const [due, setDue] = useState("");
-  // The task whose field is open, and what was typed in it over what. Until something is, the field shows
-  // what's stored, also when somebody else changes that.
-  const [edit, setEdit] = useState<{ id: number; draft?: string; from?: string } | null>(null);
-  const startEdit = (t: Todo) => setEdit((e) => (e?.id === t.id ? e : { id: t.id }));
+  // The tasks whose field is open, and what was typed in each over what. Until something is, the field shows
+  // what's stored, also when somebody else changes that. The next one is opened while this one is being saved.
+  type Edit = { draft?: string; from?: string };
+  const [edits, setEdits] = useState<Record<number, Edit | undefined>>({});
+  const setEdit = (t: Todo, e?: Edit) => setEdits((all) => ({ ...all, [t.id]: e }));
+  const startEdit = (t: Todo) => setEdits((all) => ({ ...all, [t.id]: all[t.id] ?? {} }));
 
   async function add() {
     if (!text.trim()) return;
@@ -31,6 +33,21 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
     await refresh();
   }
 
+  function leave(t: Todo) {
+    const edit = edits[t.id];
+    const v = edit?.draft?.trim();
+    if (!v || v === edit!.from!.trim()) return setEdit(t);
+    // Open until it's stored: not saved, it stays in the field, and leaving it once more tries again.
+    void patch(t, { text: v }, { text: edit!.from! }).then(() => setEdits((all) => (all[t.id] === edit ? { ...all, [t.id]: undefined } : all)));
+  }
+  // An iPhone can leave the cursor in a field when a button is tapped, and then the page goes away with it
+  // there. No blur comes, so that counts as leaving it.
+  const gone = useRef(() => {});
+  useLayoutEffect(() => {
+    gone.current = () => todos.filter((t) => document.activeElement?.id === `todo-${t.id}`).forEach(leave);
+  });
+  useLayoutEffect(() => () => gone.current(), []);
+
   async function remove(t: Todo) {
     await api.del(`/todos/${t.id}`);
     await refresh();
@@ -40,7 +57,7 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
   const done = todos.filter((t) => t.done);
 
   function renderTodo(t: Todo) {
-    const editing = edit?.id === t.id;
+    const edit = edits[t.id];
     return (
       // Four stable children — lead, task, metadata, actions — so a phone can lay the row
       // out as "task on top, its category and date underneath" without the optional AI mark
@@ -56,20 +73,15 @@ export default function TodosTab({ detail, refresh }: { detail: TripDetail; refr
 
         {/* Plain text until you ask to edit it: an input can only ever show one clipped line,
             and the task is the one thing in the row that has to be readable in full. */}
-        {editing ? (
+        {edit ? (
           <input
-            dir="auto" className="todo-text-input" value={edit.draft ?? t.text} autoFocus
-            onChange={(e) => setEdit({ id: t.id, draft: e.target.value, from: edit.from ?? t.text })}
+            id={`todo-${t.id}`} dir="auto" className="todo-text-input" aria-label="To-do" value={edit.draft ?? t.text} autoFocus
+            onChange={(e) => setEdit(t, { draft: e.target.value, from: edit.from ?? t.text })}
             onKeyDown={(e) => {
               if (e.key === "Enter") e.currentTarget.blur();
-              else if (e.key === "Escape") setEdit(null);
+              else if (e.key === "Escape") setEdit(t);
             }}
-            onBlur={() => {
-              const v = edit.draft?.trim();
-              if (!v || v === edit.from!.trim()) return setEdit(null);
-              // Open until it's stored: not saved, it stays in the field, and leaving it once more tries again.
-              void patch(t, { text: v }, { text: edit.from! }).then(() => setEdit((e) => (e === edit ? null : e)));
-            }}
+            onBlur={() => leave(t)}
           />
         ) : (
           <span className="todo-text" dir="auto" onDoubleClick={() => startEdit(t)}>{t.text}</span>
