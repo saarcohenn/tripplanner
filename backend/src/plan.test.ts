@@ -15,12 +15,14 @@ import { isPlan, withDayIds } from "./planDoc.js";
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "tripplanner-plan-test-"));
 process.env.DATA_DIR = dataDir;
 
-/** What the AI answers next. */
+/** What the AI answers next, and what it was asked last. */
 let ai = "{}";
+let asked = "";
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (url: any, init: any) => {
   if (String(url).startsWith("http://127.0.0.1")) return realFetch(url, init);
   if (!String(url).startsWith("https://api.anthropic.com/")) throw new Error(`no network in tests: ${url}`);
+  asked = init.body;
   return new Response(JSON.stringify({ content: [{ type: "text", text: ai }], usage: {} }));
 }) as typeof fetch;
 
@@ -215,20 +217,25 @@ test("every day has an id wherever a plan comes from, so its review and chat fin
   assert.match(JSON.parse(saved.body.plan_json).days[0].id, own);
 
   // "Day 2": what a day is called on a trip without dates.
-  ai = JSON.stringify({ days: [{ id: "day-1", date: "2026-12-01", items: [null, { title: "ok" }] }, { id: "day-1", date: "Day 2" }] });
+  const lunch = { title: "Lunch", known_as: "a model's own" };
+  ai = JSON.stringify({ days: [{ id: "day-1", date: "2026-12-01", items: [null, lunch, lunch, { title: "Forum", place_id: 7 }] }, { id: "day-1", date: "Day 2" }] });
   await call("POST", `/trips/${id}/generate-plan`);
   await until(() => stored(id).id !== saved.body.id);
   const { days } = JSON.parse(stored(id).plan_json);
   assert.ok(days.every((d: any) => own.test(d.id)) && days[0].id !== days[1].id, "a model's own ids repeat from plan to plan");
-  assert.deepEqual(days.map((d: any) => [d.date, (d.items ?? []).length]), [["2026-12-01", 1], ["Day 2", 0]]);
+  assert.deepEqual(days.map((d: any) => [d.date, (d.items ?? []).length]), [["2026-12-01", 3], ["Day 2", 0]]);
+  // And a key on every stop that nothing else tells from the next one, for the app to know them by.
+  assert.deepEqual(days[0].items.map((it: any) => it.known_as), [`${days[0].id}-0`, `${days[0].id}-1`, undefined]);
 
   ai = '{"verdict":"Calm.","load":"light","points":[]}';
   const review = await call("POST", `/trips/${id}/plan/day-advice`, { day_id: days[0].id });
   assert.deepEqual([review.status, review.body.advice?.verdict], [200, "Calm."]);
 
-  const text = "```json\n" + JSON.stringify({ format: "tripplanner-import/v1", name: "In", plan: { days: [{ date: "2026-12-07", items: [] }] } }) + "\n```";
+  const text = "```json\n" + JSON.stringify({ format: "tripplanner-import/v1", name: "In", plan: { days: [{ date: "2026-12-07", items: [{ title: "Lunch" }] }] } }) + "\n```";
   const imported = await call("POST", "/import/conversation", { text });
-  assert.match(JSON.parse(stored(imported.body.trip_id).plan_json).days[0].id, own);
+  const [first] = JSON.parse(stored(imported.body.trip_id).plan_json).days;
+  assert.match(first.id, own);
+  assert.equal(first.items[0].known_as, `${first.id}-0`);
 });
 
 test("an AI answer that isn't a plan leaves the plan alone and says so", async () => {
@@ -247,14 +254,22 @@ test("an AI answer that isn't a plan leaves the plan alone and says so", async (
 
 test("the advice knows which version of the plan it is about, and new advice is about this one", async () => {
   const id = await newTrip();
-  ai = JSON.stringify({ ...plan("one"), overall: "Fine." }); // answers for the plan and for the advisor
+  const lunch = { time: "12:00", kind: "meal", title: "Lunch" };
+  ai = JSON.stringify({ ...plan("one"), days: [{ date: "2026-12-01", items: [lunch] }], overall: "Fine." }); // for the plan and for the advisor
   await call("POST", `/trips/${id}/generate-plan`);
   const made = await until(() => stored(id));
+  assert.match(made.plan_json, /known_as/);
+  assert.match(asked, /Lunch/);
+  assert.doesNotMatch(asked, /known_as/, "nor in the review a new plan comes with");
   assert.deepEqual([made.revision, made.advised_revision], [1, 1]);
-  await call("PUT", `/trips/${id}/plan`, { plan: plan("edited"), base: { id: made.id, revision: 1 } });
+  const edited = { ...plan("edited"), notes: "" };
+  Object.assign(edited.days[0], { items: [{ time: "12:00", kind: "meal", title: "Sushi with Noa", known_as: "x7k2-9q" }] });
+  await call("PUT", `/trips/${id}/plan`, { plan: edited, base: { id: made.id, revision: 1 } });
   assert.deepEqual([stored(id).revision, stored(id).advised_revision], [2, 1]);
   await call("POST", `/trips/${id}/advise`);
   await until(() => stored(id).advised_revision === 2);
+  assert.match(asked, /Sushi with Noa/);
+  assert.doesNotMatch(asked, /known_as|x7k2/, "what the app tells stops apart by is nothing to review");
   assert.equal(stored(id).revision, 2, "advice isn't an edit: nobody's save should be refused over it");
 });
 
@@ -318,12 +333,14 @@ test("a day's review belongs to its trip, whatever another trip calls its days",
 
 test("a plan stored before its days had ids: they are called the same on every read, and nothing is written", async () => {
   const id = await newTrip();
-  const json = JSON.stringify({ days: [null, { date: "2026-12-01", items: [] }, { id: "x", date: "2026-12-02" }, { id: "x", date: "2026-12-03" }] });
+  const json = JSON.stringify({ days: [null, { date: "2026-12-01", items: [{ title: "Lunch" }] }, { id: "x", date: "2026-12-02" }, { id: "x", date: "2026-12-03" }] });
   db.prepare("INSERT INTO plans (trip_id, plan_version, plan_json) VALUES (?, 1, ?)").run(id, json);
-  const read = async () => JSON.parse((await call("GET", `/trips/${id}`)).body.plan.plan_json).days.map((d: any) => d.id);
+  const days = async () => JSON.parse((await call("GET", `/trips/${id}`)).body.plan.plan_json).days;
+  const read = async () => (await days()).map((d: any) => d.id);
   const ids = await read();
   assert.ok(ids.every(Boolean) && new Set(ids).size === 3);
   assert.deepEqual(await read(), ids);
+  assert.ok(!("known_as" in (await days())[0].items[0]), "a key made of its place in the day would be another stop's tomorrow");
   assert.equal(stored(id).plan_json, json);
   ai = '{"verdict":"Calm.","load":"light","points":[]}';
   assert.equal((await call("POST", `/trips/${id}/plan/day-advice`, { day_id: ids[0] })).status, 200);

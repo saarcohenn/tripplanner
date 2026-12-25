@@ -473,6 +473,9 @@ function startJob(tripId: number, kind: "plan" | "advisor", work: () => Promise<
   return job;
 }
 
+/** A plan the way the AI reviews it: the keys the app tells its stops apart by (known_as) are nothing to review. */
+const shown = (plan: object) => JSON.stringify(plan, (key, value) => (key === "known_as" ? undefined : value));
+
 /** The trip's review, out of the AI's answer. One without a review in it is an error: stored, it would
  *  replace the review from before with nothing. */
 function review(answer: string): string {
@@ -513,7 +516,7 @@ api.post("/trips/:id/generate-plan", wrap(async (req, res) => {
     // throw away a plan that already took real time/money to generate — it's re-triggerable via /advise.
     let advisorJson: string | null = null;
     try {
-      const a = advisorPrompt(b, JSON.stringify(plan));
+      const a = advisorPrompt(b, shown(plan));
       const advRaw = await complete(a.system, a.user, cfg, "advisor", user.id);
       advisorJson = review(advRaw);
     } catch (e: any) {
@@ -542,7 +545,7 @@ api.post("/trips/:id/advise", wrap(async (req, res) => {
   const cfg = loadLlmConfig(user);
 
   const job = startJob(tripId, "advisor", async () => {
-    const a = advisorPrompt(b, plan.plan_json);
+    const a = advisorPrompt(b, shown(JSON.parse(plan.plan_json)));
     const advRaw = await complete(a.system, a.user, cfg, "advisor", user.id);
     db.prepare("UPDATE plans SET advisor_json = ?, advised_revision = ? WHERE id = ?")
       .run(review(advRaw), plan.revision, plan.id);
@@ -730,7 +733,8 @@ api.post("/trips/:id/plan/chat", wrap(once(async (req, res) => {
     "SELECT id, role, content, created_at FROM plan_chat WHERE trip_id = ? AND day_id = ? ORDER BY id"
   ).all(tripId, dayId);
 
-  res.json({ reply, proposal, searched, messages });
+  // With the day it was asked about: a repeated question gets this same answer, also after the day has changed.
+  res.json({ reply, day, proposal, searched, messages });
 })));
 
 // ---------- the advisor, one day at a time ----------

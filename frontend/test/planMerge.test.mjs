@@ -2,7 +2,7 @@
 // Two people's changes to one plan, put together. Plain functions, so there is no browser here.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answer, heldAfter, mergePlans, same, withHeld } from "../src/planMerge.ts";
+import { answer, heldAfter, mergePlans, rekeyed, renamed, same, withHeld } from "../src/planMerge.ts";
 import { moveDayToDate } from "../src/plan.ts";
 
 const date = (n) => `2026-12-${String(n).padStart(2, "0")}`;
@@ -22,6 +22,14 @@ const copy = (x) => JSON.parse(JSON.stringify(x));
 const drag = (p, title, to) => {
   const it = p.days.flatMap((d) => d.items).find((x) => x.title === title);
   return { ...p, days: p.days.map((d) => ({ ...d, items: [...d.items.filter((x) => x !== it), ...(d.id === to ? [{ ...it, time: "17:00" }] : [])] })) };
+};
+/** The stop called `was` on a day is given another title, letter by letter, as it's typed. */
+const retitle = (p, id, was, title) => {
+  const i = stops(get(p, id)).indexOf(was);
+  for (let n = 1; n <= title.length; n++) {
+    p = change(p, id, { items: get(p, id).items.map((it, j) => (j === i ? { ...it, ...renamed(it, title.slice(0, n), p) } : it)) });
+  }
+  return p;
 };
 
 test("both filled in the same added day: whatever differs is asked about, its wake-up time too", () => {
@@ -193,18 +201,93 @@ test("a stop dragged onto a day that waits for a choice, or away from it: moved 
 test("a stop dragged to another day and then changed: on one day all the same, whichever version is picked", () => {
   const base = plan(1, 2);
   const there = drag(base, "a1", "d2");
-  const moved = change(there, "d2", { items: get(there, "d2").items.map((it) => (it.title === "a1" ? { ...it, duration_min: 90 } : it)) });
+  const edited = (patch) => change(there, "d2", { items: get(there, "d2").items.map((it) => (it.title === "a1" ? { ...it, ...patch(it) } : it)) });
+  const moved = edited(() => ({ duration_min: 90 }));
   const worked = change(base, "d2", { items: [...get(base, "d2").items, stop("lunch")] });
-  for (const [mine, theirs] of [[moved, worked], [worked, moved]]) {
-    const r = mergePlans(base, mine, theirs);
-    for (const p of [r.doc, withHeld(r.doc, r.held)]) {
-      assert.deepEqual(p.days.flatMap((d) => d.items.filter((it) => it.title === "a1").map((it) => [d.id, it.duration_min])), [["d2", 90]]);
+  for (const then of [moved, edited((it) => renamed(it, "a1, 19:30 booked", there))]) {
+    for (const [mine, theirs] of [[then, worked], [worked, then]]) {
+      const r = mergePlans(base, mine, theirs);
+      for (const p of [r.doc, withHeld(r.doc, r.held)]) {
+        assert.deepEqual(p.days.flatMap((d) => d.items.filter((it) => it.title.startsWith("a1")).map((it) => [d.id, it])), [["d2", get(then, "d2").items[2]]]);
+      }
     }
   }
   // Both dragged it to the same day: not twice there either.
   const lunch = (p) => change(p, "d2", { items: [...get(p, "d2").items, stop("lunch")] });
   const r = mergePlans(base, moved, lunch(there));
   assert.deepEqual([stops(get(r.doc, "d2")), stops(r.held.d2)], [["a2", "b2", "a1"], ["a2", "b2", "a1", "lunch"]]);
+});
+
+test("a stop that is renamed keeps what it goes by, and one renamed back is as it was", () => {
+  const rename = (it, title) => ({ ...it, ...renamed(it, title, plan(9)) });
+  const dinner = stop("Dinner");
+  const booked = rename(rename(dinner, "Dinner,"), "Dinner, 19:30 booked");
+  assert.deepEqual([booked.title, booked.known_as], ["Dinner, 19:30 booked", "Dinner"]);
+  assert.ok(same(rename(booked, "Dinner"), dinner));
+  // Two added by hand, each with a key of its own: they moved the one and made the other longer.
+  const dana = rename(stop("New item", { known_as: "k1" }), "Dinner with Dana");
+  const walk = rename(stop("New item", { known_as: "k2" }), "Walk");
+  const base = change(plan(1, 2), "d1", { items: [dana, walk] });
+  const theirs = change(drag(base, "Dinner with Dana", "d2"), "d1", { items: [rename({ ...walk, duration_min: 90 }, "Long walk")] });
+  const { doc } = mergePlans(base, change(base, "d1", { items: [dana, walk, stop("mine")] }), theirs);
+  assert.deepEqual(doc.days.map(stops), [["Walk", "mine"], ["a2", "b2", "Dinner with Dana"]]);
+  // Nor does one with a key of its own lose it for being there twice, after a clash.
+  assert.equal(renamed(walk, "Walk home", change(base, "d2", { items: [walk] })).known_as, "k2");
+});
+
+test("two stops that were both called \"Lunch\", swapped between their days by somebody else: neither is lost", () => {
+  for (const [x, y] of [[{}, {}], [{ known_as: "d1-1" }, { known_as: "d2-1" }]]) { // a plan from before stops had keys, and one from now
+    const made = plan(day(1, { items: [stop("a1"), stop("Lunch", x)] }), day(2, { items: [stop("a2"), stop("Lunch", y)] }));
+    const base = retitle(retitle(made, "d1", "Lunch", "Sushi Dai"), "d2", "Lunch", "Ramen");
+    const theirs = drag(drag(base, "Sushi Dai", "d2"), "Ramen", "d1");
+    const mine = change(base, "d2", { items: [stop("a2, early"), get(base, "d2").items[1]] });
+    const r = mergePlans(base, mine, theirs);
+    assert.deepEqual(Object.keys(r.held), ["d2"]);
+    for (const whose of ["mine", "theirs"]) {
+      const all = answer(r, "d2", whose).doc.days.map(stops);
+      for (const it of ["Sushi Dai", "Ramen"]) assert.equal(all.flat().filter((s) => s === it).length, 1, `${whose}: ${JSON.stringify(all)}`);
+    }
+  }
+});
+
+test("a new plan's \"Lunch\" on another day isn't the one I had named: mine keeps it", () => {
+  const base = retitle(plan(day(1, { items: [stop("Lunch")] }), day(2, { items: [] })), "d1", "Lunch", "Sushi Dai");
+  const mine = change(base, "d1", { items: [...get(base, "d1").items, stop("Rest", { known_as: "k1" })] });
+  const theirs = plan(blank("n1", 1, { items: [stop("Brunch", { known_as: "n1-0" })] }), blank("n2", 2, { items: [stop("Lunch", { known_as: "n2-0" })] }));
+  const r = mergePlans(base, mine, theirs);
+  assert.deepEqual([stops(get(r.doc, "n1")), Object.keys(r.held)], [["Sushi Dai", "Rest"], ["n1"]]);
+});
+
+test("a stop taken off and put back: the day is as it was, so nobody is asked about it", () => {
+  const base = plan(day(1, { items: [stop("a1"), stop("Rest", { known_as: "k1" })] }));
+  const theirs = plan(day(1, { items: [stop("a1"), stop("Rest", { known_as: "k2" })] }));
+  const mine = change(base, "d1", { items: [stop("a1, early"), get(base, "d1").items[1]] });
+  assert.deepEqual(mergePlans(base, mine, theirs), { doc: mine, held: {} });
+  assert.deepEqual(mergePlans(base, theirs, mine), { doc: mine, held: {} });
+});
+
+test("a day the chat proposes: a stop that was there keeps what it goes by, any other gets its own", () => {
+  let n = 0;
+  const was = [stop("Lunch", { known_as: "k1" }), stop("Rest"), stop("Dana", { known_as: "Dinner" })];
+  const now = rekeyed([stop("Rest"), stop("Lunch", { time: "13:00" }), stop("Lunch"), stop("Walk")], was, () => `new${++n}`);
+  assert.deepEqual(now.map((it) => [it.title, it.known_as]), [["Rest", undefined], ["Lunch", "k1"], ["Lunch", "new1"], ["Walk", "new2"]]);
+});
+
+test("two stops that look the same, dragged to one day by two people: both are there", () => {
+  const lunch = (n) => stop("Lunch", { known_as: `d${n}-1` });
+  const base = plan(...[1, 2, 3].map((n) => day(n, { items: [stop(`a${n}`), lunch(n)] })));
+  const from = (n) => ({ ...base, days: base.days.map((d) => (d.id === `d${n}` ? { ...d, items: [d.items[0]] } : d.id === "d2" ? { ...d, items: [...d.items, { ...lunch(n), time: "17:00" }] } : d)) });
+  const { doc, held } = mergePlans(base, from(1), from(3));
+  assert.deepEqual([doc.days.map(stops), held], [[["a1"], ["a2", "Lunch", "Lunch", "Lunch"], ["a3"]], {}]);
+  assert.deepEqual(mergePlans(base, from(1), from(1)), { doc: from(1), held: {} }, "the same one, dragged by both");
+});
+
+test("a stop both added that looks the same: nothing to choose between, and the saved one is on both screens", () => {
+  const base = plan(1);
+  const rest = (key) => change(base, "d1", { items: [...get(base, "d1").items, stop("Rest", { known_as: key })] });
+  assert.deepEqual(mergePlans(base, rest("mine"), rest("theirs")), { doc: rest("theirs"), held: {} });
+  const named = change(rest("mine"), "d1", { items: get(rest("mine"), "d1").items.map((it, i) => (i === 2 ? { ...it, ...renamed(it, "Nap", base) } : it)) });
+  assert.deepEqual(Object.keys(mergePlans(base, named, rest("theirs")).held), ["d1"], "with another title there is something to choose");
 });
 
 test("a stop on one waiting day in mine and on another in theirs: no two answers leave it on neither", () => {

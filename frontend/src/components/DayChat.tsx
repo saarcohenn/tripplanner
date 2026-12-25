@@ -54,9 +54,8 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
     store.chat(day.id, { working: true, proposal: null, error: null, draft: "" });
     try {
       await store.save(); // it reads what's saved
-      store.chat(day.id, { on: now() });
       const r = await api.add<ChatTurn>(`/trips/${tripId}/plan/chat`, { day_id: day.id, message: msg }, { quiet: true });
-      store.chat(day.id, { working: false, messages: r.messages, proposal: r.proposal, searched: r.searched || [] });
+      store.chat(day.id, { working: false, messages: r.messages, proposal: r.proposal, on: r.day, searched: r.searched || [] });
     } catch (e: any) {
       // Back in the box, in front of what has been typed there since.
       const since = store.get().chats[day.id]?.draft;
@@ -66,7 +65,7 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
 
   async function accept() {
     if (!proposal) return;
-    if (!same(on, now())
+    if (!same(on, now(), "known_as")
       && !window.confirm("This day has changed since you asked. The proposed day replaces all of it, the new changes too. Use it anyway?")) return;
     setApplying(day.id);
     store.chat(day.id, { error: null });

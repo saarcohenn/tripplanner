@@ -6,7 +6,7 @@ import {
   PanelRightClose, Plane, Plus, Route, Shuffle, Sparkles, Sunrise, TrainFront, Trash2,
   TriangleAlert, UtensilsCrossed, Wallet, Wand2,
 } from "lucide-react";
-import { api } from "../api";
+import { api, newKey } from "../api";
 import { parseSqliteUtc, relativeTime, useMinuteClock } from "../clock";
 import { connection, readOnly, useConnection } from "../connection";
 import { planStore, usePlan } from "../planStore";
@@ -15,6 +15,7 @@ import {
   itemForPlace, legForDate, moveDayToDate, nowOrNext, retimeDay, scaffoldPlan, toMin, TRANSPORT_FALLBACK,
   transportLabel, tripDates, unscheduledPlaceIds, weekday,
 } from "../plan";
+import { rekeyed, renamed } from "../planMerge";
 import type {
   AdvisorDoc, ChatProposal, Leg, Place, PlanDay, PlanItem, PlanJob, TransportMode, TripDetail,
 } from "../types";
@@ -159,15 +160,17 @@ export default function PlanTab({
   const [editingOn, setEditing] = useState(false);
   const editing = editingOn && !ro;
   useEffect(() => { if (ro) setEditing(false); }, [ro]);
+  const [dragging, setDragging] = useState<string | null>(null);
   // Fields that went away with the cursor in them never say it has left, which is what lets go. In one that
-  // is still there it goes on, on the day now open: a stop somebody else moved in also makes the list longer.
+  // is still there it goes on, on the day now open: a stop somebody else moved in also makes the list longer,
+  // and dragging a stop lets go too when it ends.
   useEffect(() => {
     if (dragging != null) return;
     const at = document.activeElement;
     if (day && at?.matches("input, select, textarea") && at.closest(".day-card-full")) {
       store.hold(day.id, at.closest(".plan-items") ? "items" : "summary");
     } else store.release();
-  }, [store, editing, activeId, day?.items?.length]);
+  }, [store, editing, activeId, day?.items?.length, dragging]);
   // The chat outlives that, hidden: what was typed, or the day on offer, is still there to go on
   // with. "Done editing" does close it.
   const [chatOpen, setChatOpen] = useState(false);
@@ -251,7 +254,7 @@ export default function PlanTab({
 
   function appendItem(item: PlanItem) {
     if (!day) return;
-    patchDay({ items: [...(day.items || []), item] });
+    patchDay({ items: [...(day.items || []), { ...item, known_as: newKey() }] });
   }
 
   /** Order on screen is the truth; a new item just gets a sensible clock label to start from. */
@@ -293,7 +296,6 @@ export default function PlanTab({
   }
 
   // ---------- drag and drop ----------
-  const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   /** The lifted card that follows the pointer. Rendered once per drag; moved imperatively. */
   const [ghost, setGhost] = useState<Ghost | null>(null);
@@ -550,7 +552,7 @@ export default function PlanTab({
       }, { quiet: true });
       refToId.set(np.ref, created.id);
     }
-    const items: PlanItem[] = proposal.items.map((it) => {
+    const proposed: PlanItem[] = proposal.items.map((it) => {
       const { new_place_ref, ...rest } = it;
       return {
         ...rest,
@@ -559,12 +561,15 @@ export default function PlanTab({
     });
     // Read only now: adding the places took a while, and the plan may have been edited meanwhile.
     const cur = store.get().doc;
-    if (!cur?.days.some((d) => d.id === dayId)) throw new Error("That day is no longer in the plan.");
+    const was = cur?.days.find((d) => d.id === dayId);
+    if (!cur || !was) throw new Error("That day is no longer in the plan.");
+    const items = rekeyed(proposed, was.items, newKey);
     store.edit({ ...cur, days: cur.days.map((d) =>
       d.id === dayId ? { ...d, summary: proposal.summary, wake_time: proposal.wake_time, items } : d
     ) });
     setSelected(null);
-    if (proposal.new_places.length) await refresh();
+    // The day is in the plan by now, so a read that got lost is no reason to offer it again.
+    if (proposal.new_places.length) await refresh().catch(() => {});
   }
 
   const stops: DayStop[] = useMemo(() => {
@@ -919,7 +924,7 @@ export default function PlanTab({
                               onClick={() => removeItem(i)}><Trash2 size={14} /></button>
                           </div>
                           <input dir="auto" className="item-title-input" value={it.title}
-                            onChange={(e) => patchItem(i, { title: e.target.value })} aria-label="Title" />
+                            onChange={(e) => patchItem(i, renamed(it, e.target.value, doc))} aria-label="Title" />
                         </div>
                       ) : (
                         <>

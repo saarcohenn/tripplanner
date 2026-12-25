@@ -154,6 +154,11 @@ export type PlanItem = {
   details?: string;
   tip?: string;
   note?: string;
+  /**
+   * What it goes by when two people's changes are put together (planMerge.ts), unless it has a place or a booking.
+   * A new stop gets a key of its own, as it's one "Lunch" of many; one from before that keeps the first title it had.
+   */
+  known_as?: string;
   /** Seeded from a booking or a leg's own arrival/departure time — a fixed point the day is built around. */
   pinned?: boolean;
   booking_id?: number | null;
@@ -257,6 +262,8 @@ export type ChatProposal = {
 
 export type ChatTurn = {
   reply: string;
+  /** The day as the AI read it. */
+  day: PlanDay;
   proposal: ChatProposal | null;
   searched: string[];
   messages: ChatMessage[];

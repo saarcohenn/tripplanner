@@ -122,6 +122,17 @@ for (const [name, url, body, adds] of creates) {
   });
 }
 
+test("a chat message sent again is answered with the day the AI read, whatever has become of it since", async () => {
+  ai.text = JSON.stringify({ reply: "Done." });
+  const store = (plan: object) => db.prepare("INSERT INTO plans (trip_id, plan_version, plan_json) VALUES (?, 0, ?)").run(trip, JSON.stringify(plan));
+  const ask = async () => (await post(`/api/trips/${trip}/plan/chat`, { day_id: "d1", message: "Lighter, please" }, key)).body.day;
+  const key = crypto.randomUUID();
+  store(day);
+  assert.deepEqual(await ask(), day.days[0]);
+  store({ days: [{ ...day.days[0], items: [{ time: "19:00", kind: "meal", title: "Dinner" }] }] });
+  assert.deepEqual(await ask(), day.days[0]); // so the app knows that the dinner isn't in what's on offer
+});
+
 test("an invite sent twice: joined and told once, and no \"already a member\"", async () => {
   const room = (await post("/api/rooms", { name: "Friends" })).body.id;
   const told = count("notifications");

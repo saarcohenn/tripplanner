@@ -13,8 +13,10 @@ const random = () => `d${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
 
 /**
  * The plan with an id on every day. `fresh` gives every day a new one: a plan just written by a
- * model can carry ids of its own ("day-1"), the same in every plan it writes. `name` makes the
- * missing ones. The same object comes back when nothing was missing.
+ * model can carry ids of its own ("day-1"), the same in every plan it writes. Its stops then get a
+ * key too (known_as), which the app tells them apart by when two people change the plan: a model
+ * calls one "Lunch" on every day. `name` makes the missing ids. The same object comes back when
+ * nothing was missing.
  */
 export function withDayIds<T extends { days: any[] }>(doc: T, fresh = false, name: (i: number) => string = random): T {
   const seen = new Set<string>();
@@ -25,7 +27,8 @@ export function withDayIds<T extends { days: any[] }>(doc: T, fresh = false, nam
     seen.add(id);
     if (known) return d;
     changed = true;
-    return { ...d, id };
+    if (!fresh || !Array.isArray(d.items)) return { ...d, id };
+    return { ...d, id, items: d.items.map((it: any, n: number) => (it.place_id == null ? { ...it, known_as: `${id}-${n}` } : it)) };
   });
   return changed ? { ...doc, days } : doc;
 }

@@ -159,7 +159,7 @@ const adding = new Map<string, Adding>();
 /** `quiet`: no notice when a repeat turns out to be there already, for what nobody meant to add a
     second time (a chat message, the places of a day on offer). */
 type AddOpts = { quiet?: boolean };
-const newKey = () => [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join("-");
+export const newKey = () => [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join("-");
 
 /**
  * A post that adds something (an expense, a trip, an import), added once whatever the signal does.

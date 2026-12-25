@@ -16,15 +16,18 @@ export type Held = Record<string, DayParts>;
 
 type Fields = Record<string, unknown>;
 
-/** Equal once saved: the order of the keys doesn't count, and a missing value is the same as none. */
-export function same(a: unknown, b: unknown): boolean {
+/** Equal once saved: the order of the keys doesn't count, and a missing value is the same as none. `but`: nor does this field. */
+export function same(a: unknown, b: unknown, but?: string): boolean {
   if (a === b || (a == null && b == null)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a == null || b == null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a) && a.length !== (b as unknown[]).length) return false;
   const [x, y] = [a as Fields, b as Fields];
-  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => same(x[k], y[k]));
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => k === but || same(x[k], y[k], but));
 }
+
+/** Nothing to choose between. Two people who both add a "Rest" have the same day, though each gave theirs its own key. */
+const alike = (a: unknown, b: unknown) => same(a, b, "known_as");
 
 /** The plan with the other version of every day still waiting for a choice: what gets saved. */
 export function withHeld(doc: PlanDoc, held: Held): PlanDoc {
@@ -59,8 +62,28 @@ function lineUp(base: PlanDoc | null, mine: PlanDoc, theirs: PlanDoc): Trio[] {
   return [...out, ...ours];
 }
 
-/** What a stop is known by, however it's changed: its booking, its place, else its title. */
-const stopKey = (it: PlanItem) => (it.booking_id != null ? `b${it.booking_id}` : it.place_id != null ? `p${it.place_id}` : it.title);
+/** What a stop is known by, however it's changed: its booking, its place, else its key or the title it had first. */
+const stopKey = (it: PlanItem) => (it.booking_id != null ? `b${it.booking_id}` : it.place_id != null ? `p${it.place_id}` : it.known_as ?? it.title);
+
+/**
+ * A stop's new title. It's still the same stop: dragged to another day and then renamed, it was taken for another one.
+ * So one without a key keeps its first title for it, unless another stop goes by that too: a plan from before stops
+ * had keys can say "Lunch" on every day, and two of those, named after two restaurants, would be taken for each other.
+ */
+export function renamed(it: PlanItem, title: string, { days }: PlanDoc): Partial<PlanItem> {
+  const key = it.known_as ?? it.title;
+  const shared = it.known_as == null && days.flatMap((d) => d.items ?? []).filter((x) => stopKey(x) === key).length > 1;
+  return { title, known_as: shared || key === title ? undefined : key };
+}
+
+/** A day's stops as the chat proposes them. One that was there keeps what it goes by, any other gets its own (`key`). */
+export function rekeyed(items: PlanItem[], was: PlanItem[] = [], key: () => string): PlanItem[] {
+  const rest = [...was];
+  return items.map((it) => {
+    const i = rest.findIndex((x) => x.title === it.title);
+    return { ...it, known_as: i < 0 ? key() : rest.splice(i, 1)[0].known_as };
+  });
+}
 
 /**
  * The stops of `a` that `b` hasn't got, one for one. A stop that is moved gets a new time, so that
@@ -131,7 +154,7 @@ function keepStops(was: Merged, now: Merged, inBoth: boolean): Merged {
     const toOther = inBoth ? mine.filter(missing(otherNow)) : [];
     if (!toMine.length && !toOther.length) return d;
     const [items, others] = [[...mine, ...toMine], [...other, ...toOther]];
-    if (!same(items, others)) held[d.id] = { ...rest, items: others };
+    if (!alike(items, others)) held[d.id] = { ...rest, items: others };
     else if (Object.keys(rest).length) held[d.id] = rest;
     else delete held[d.id];
     return { ...d, items };
@@ -189,17 +212,20 @@ export function mergePlans(
     const blank: Fields | null = was ? null : untouched(m) ? mineF : untouched(t) ? theirsF : { summary: "", items: fixed(m) };
     const day: Fields = {};
     const typing = (f: string) => inHand?.dayId === m.id && inHand.part === f;
+    /** Both have the same. Two stops that only look it, a "Lunch" dragged here from one day and one from another, are two. */
+    const agreed = (f: string) => same(mineF[f], theirsF[f]) || (alike(mineF[f], theirsF[f]) && (f !== "items"
+      || (alike(withMoves(m.items, here, "theirs", trios), t.items) && alike(withMoves(t.items, saves[i], "mine", saves), m.items))));
     /** Mine stays on screen and theirs waits, unless the moves are all there was between them. */
     const hold = (f: string) => {
       const stops = f === "items";
       day[f] = stops ? withMoves(m.items, here, "theirs", trios, typing(f)) : mineF[f];
       const other = stops ? withMoves(t.items, saves[i], "mine", saves) : theirsF[f];
-      if (!same(day[f], other)) (nowHeld[t.id] ??= {})[f as "summary"] = other as string;
+      if (!alike(day[f], other)) (nowHeld[t.id] ??= {})[f as "summary"] = other as string;
     };
     for (const f of new Set([...Object.keys(before), ...Object.keys(mineF), ...Object.keys(theirsF)])) {
-      const mineChanged = !same(mineF[f], blank ? blank[f] : before[f]);
-      const theirsChanged = !same(theirsF[f], blank ? blank[f] : before[f]);
-      if (f === "id" || same(mineF[f], theirsF[f])) day[f] = theirsF[f];
+      const mineChanged = !alike(mineF[f], blank ? blank[f] : before[f]);
+      const theirsChanged = !alike(theirsF[f], blank ? blank[f] : before[f]);
+      if (f === "id" || agreed(f)) day[f] = theirsF[f];
       else if (held[m.id] && f in held[m.id]) hold(f);
       else if (!mineChanged && !typing(f)) day[f] = theirsF[f];
       else if (!theirsChanged) day[f] = mineF[f];
