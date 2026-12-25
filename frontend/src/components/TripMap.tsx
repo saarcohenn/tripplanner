@@ -91,7 +91,8 @@ export default function TripMap({
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [pending, setPending] = useState<Pending | null>(null);
-  const [pendingLeg, setPendingLeg] = useState<number | "">("");
+  const [chosenLeg, setPendingLeg] = useState<number | "">("");
+  const pendingLeg = legs.some((l) => l.id === chosenLeg) ? chosenLeg : ""; // not a city deleted since
   const [searching, setSearching] = useState(false);
   const [gateOpen, setGateOpen] = useState(false);
   const [showRoute, setShowRoute] = useState(true);

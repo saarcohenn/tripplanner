@@ -1245,18 +1245,17 @@ api.post("/trips/:id/import/preview", wrap(async (req, res) => {
     return { ...place, existing_leg_id: numOrNull(p2.existing_leg_id), exists: placeNames.has(norm(place.name)) };
   });
   const todos = rowsOf(out?.todos, "text").map(todoRow).map((t) => ({ ...t, exists: todoTexts.has(norm(t.text)) }));
-  // The currency the text's amounts are in, when they'd be stored in another one: the trip's own, or
-  // dollars for one that can't be read ("€").
-  const trip: any = b.trip;
-  const own = isUnsetTripField("currency", trip) ? "" : trip.currency;
+  // The currency the text's amounts are in: also a booking's without one of its own, whatever becomes of the trip's.
   const theirs = currencyCode(out?.trip?.currency) || str(out?.trip?.currency);
-  const other = theirs !== own && (own || !currencyCode(theirs)) ? theirs : "";
-  const bookings = rowsOf(out?.bookings, "title").map((bk) => bookingRow({ ...bk, currency: str(bk.currency) || other }))
+  const bookings = rowsOf(out?.bookings, "title").map((bk) => bookingRow({ ...bk, currency: str(bk.currency) || theirs }))
     .map((bk) => ({ ...bk, exists: bookingKeys.has(`${norm(bk.title)}|${bk.date || ""}`) }));
 
   // Trip-level values are only ever offered for fields the trip hasn't got yet — filling blanks,
   // never correcting the user. Enforced again on apply, so a stale preview can't overwrite either.
-  // 5000 EUR is no budget for a trip that counts in ILS: like one that can't be read, it goes in the notes.
+  // 5000 EUR is no budget for a trip that counts in ILS: like one that can't be read ("€"), it goes in the notes.
+  const trip: any = b.trip;
+  const own = isUnsetTripField("currency", trip) ? "" : trip.currency;
+  const other = theirs !== own && (own || !currencyCode(theirs)) ? theirs : "";
   const said = other && str(out.trip.budget) ? { ...out.trip, currency: "", budget: `${str(out.trip.budget)} ${other}` } : out?.trip;
   const offered = tripFields(said);
   const blanks: Record<string, any> = {};
@@ -1600,9 +1599,7 @@ api.post(`/trips/:id/places/import`, wrap(once((req, res) => {
   const legs = (db.prepare("SELECT id, lat, lng FROM legs WHERE trip_id = ?").all(tripId) as LegPoint[]).map(located);
   const auto = req.body.leg_id === "auto";
   const explicitLeg = auto || req.body.leg_id == null ? null : Number(req.body.leg_id);
-  if (explicitLeg !== null && !legs.some((l) => l.id === explicitLeg)) {
-    throw Object.assign(new Error("That city isn't part of this trip"), { status: 400 });
-  }
+  assertCity(tripId, explicitLeg);
 
   const insert = db.prepare(
     `INSERT INTO places (trip_id, leg_id, name, category, lat, lng, duration_min, priority, notes, gmaps_url, status, source)

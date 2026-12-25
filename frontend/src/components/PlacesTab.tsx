@@ -77,7 +77,8 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
   const [importSelected, setImportSelected] = useState<Set<number>>(new Set());
   const [importCategory, setImportCategory] = useState("sight");
   /** "auto" = nearest city per place, "" = leave untagged, or a leg id for the whole batch. */
-  const [importLeg, setImportLeg] = useState("auto");
+  const [chosenLeg, setImportLeg] = useState("auto");
+  const importLeg = chosenLeg === "" || legs.some((l) => String(l.id) === chosenLeg) ? chosenLeg : "auto"; // not a city deleted since
   const [importing, setImporting] = useState(false);
   const [importFileName, setImportFileName] = useState("");
   const [importUrl, setImportUrl] = useState("");
@@ -146,6 +147,7 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
       await refresh();
     } catch (e: any) {
       setImportError(e.message || "Import failed");
+      if (e.status === 404) refresh().catch(() => {}); // its city has been deleted: from here the list says what the next try does
     } finally {
       setImporting(false);
     }

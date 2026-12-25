@@ -202,18 +202,19 @@ test("a price or a budget is never stored in a currency it wasn't written in", a
     ...Object.values(get("SELECT cost, currency, notes FROM bookings WHERE trip_id = ?", trip)),
   ];
   assert.deepEqual(stored((await paste({ name: "Rome", currency: "€", bookings })).body.trip_id), [null, "USD", "", null, "USD", "Cost: 400 €"]);
-  const added = async (trip: object, said: object) => {
+  const added = async (trip: object, said: object, chosen = {}) => {
     const to = await newTrip();
     await call("PUT", `/trips/${to}`, trip);
     aiSays = JSON.stringify({ trip: said, bookings });
     const { body } = await call("POST", `/trips/${to}/import/preview`, { text: "The budget and the hotel." });
-    await call("POST", `/trips/${to}/import/apply`, body);
+    await call("POST", `/trips/${to}/import/apply`, { ...body, ...chosen });
     return stored(to);
   };
   assert.deepEqual(await added({ currency: "ILS" }, { budget: 5000, currency: "EUR" }), [null, "ILS", "Budget: 5000 EUR", 400, "EUR", ""]);
   assert.deepEqual(await added({ currency: "ILS" }, { budget: 5000, currency: "ILS" }), [5000, "ILS", "", 400, "ILS", ""]);
   assert.deepEqual(await added({ currency: "ILS" }, { budget: 5000 }), [5000, "ILS", "", 400, "ILS", ""]);
   assert.deepEqual(await added({ currency: "USD" }, { budget: 5000, currency: "EUR" }), [5000, "EUR", "", 400, "EUR", ""]);
+  assert.deepEqual(await added({ currency: "USD" }, { budget: 5000, currency: "EUR" }, { trip: {} }), [null, "USD", "", 400, "EUR", ""]); // the trip's blanks unticked
   assert.deepEqual(await added({ currency: "USD", budget: 3000 }, { currency: "EUR" }), [3000, "USD", "", 400, "EUR", ""]);
   assert.deepEqual(await added({ currency: "USD" }, { budget: 900, currency: "€" }), [null, "USD", "Budget: 900 €", null, "USD", "Cost: 400 €"]);
 });

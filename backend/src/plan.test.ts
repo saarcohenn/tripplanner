@@ -150,6 +150,7 @@ test("a city deleted in the meantime: whatever was going there says so, and noth
     for (const [method, url, body] of [
       ["POST", `/trips/${id}/expenses`, { title: "Lunch", amount: 9 }], ["POST", `/trips/${id}/bookings`, { title: "Hotel" }],
       ["POST", `/trips/${id}/places`, { name: "Trevi" }], ["PUT", `/places/${place}`, { name: "Moved" }],
+      ["POST", `/trips/${id}/places/import`, { items: [{ name: "Trevi" }] }],
     ] as const) {
       const r = await call(method, url, { ...body, leg_id });
       assert.deepEqual([r.status, r.body.error], [404, "That city was deleted in the meantime, so this wasn't saved."], `${method} ${url}`);
