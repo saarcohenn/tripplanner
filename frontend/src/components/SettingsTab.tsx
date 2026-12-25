@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, peek } from "../api";
+import { useRead } from "../connection";
 import type { Settings, User } from "../types";
 
 const STATUS_LABEL: Record<string, string> = { pending: "⏳ Pending", approved: "Approved", rejected: "Rejected" };
@@ -14,15 +15,16 @@ function generatePassword(): string {
 }
 
 function AdminUsersPanel({ currentUser }: { currentUser: User }) {
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<User[] | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   // Which row has the reset form open, what is typed in it, and how the last attempt went.
   const [resetId, setResetId] = useState<number | null>(null);
   const [newPw, setNewPw] = useState("");
   const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const reload = () => api.get<User[]>("/admin/users").then(setUsers).catch(() => {});
-  useEffect(() => { reload(); }, []);
+  const read = () => peek<User[]>("/admin/users").then(setUsers);
+  const reload = () => read().catch(() => {});
+  useRead(read);
 
   async function setStatus(id: number, action: "approve" | "reject") {
     setBusyId(id);
@@ -82,7 +84,7 @@ function AdminUsersPanel({ currentUser }: { currentUser: User }) {
       {/* One card per person rather than a table: at phone width a four-column table scrolls
           sideways, and the password an admin is reading off the screen ends up off it. */}
       <div className="user-list">
-        {users.map((u) => (
+        {users?.map((u) => (
           <section className="user-card" key={u.id}>
             <header className="user-head">
               <div className="grow" style={{ minWidth: 0 }}>
@@ -153,7 +155,7 @@ function AdminUsersPanel({ currentUser }: { currentUser: User }) {
           </section>
         ))}
       </div>
-      {users.length === 0 && <p className="hint">No users yet.</p>}
+      {!users && <p className="hint">Loading…</p>}
     </div>
   );
 }
@@ -167,8 +169,11 @@ export default function SettingsTab({ currentUser, onSaved }: {
   const [gmapsKey, setGmapsKey] = useState("");
   const [status, setStatus] = useState<string | null>(null);
 
-  const reload = () => api.get<Settings>("/settings").then(setSettings).catch(() => {});
-  useEffect(() => { reload(); }, []);
+  // Until the key has come, its field is locked: saved empty, it deleted the key, and what was typed there was
+  // replaced by the old one. From then on only a save reads it again: not coming back online, nor a late answer.
+  const read = () => peek<Settings>("/settings");
+  const reload = () => read().then(setSettings).catch(() => {});
+  useRead(async () => { if (!settings) await read().then((s) => setSettings((now) => now ?? s)); });
 
   useEffect(() => {
     if (!settings) return;
@@ -196,7 +201,8 @@ export default function SettingsTab({ currentUser, onSaved }: {
       </p>
       <label className="block">Google Maps API key
         <input
-          placeholder={settings?.google_maps_key_source === "env" ? "(provided by GOOGLE_MAPS_API_KEY environment variable)" : "AIza…"}
+          disabled={!settings}
+          placeholder={!settings ? "Loading…" : settings.google_maps_key_source === "env" ? "(provided by GOOGLE_MAPS_API_KEY environment variable)" : "AIza…"}
           value={gmapsKey}
           onChange={(e) => setGmapsKey(e.target.value)}
         />
@@ -204,7 +210,7 @@ export default function SettingsTab({ currentUser, onSaved }: {
       {settings?.google_maps_key_source === "env" && (
         <p className="hint">Currently using the key from the <code>GOOGLE_MAPS_API_KEY</code> environment variable (docker-compose). Saving a value here would override it; leave blank to keep using the env var.</p>
       )}
-      <button className="primary" onClick={save}>Save</button>
+      <button className="primary" disabled={!settings} onClick={save}>Save</button>
       {status && <p dir="auto">{status}</p>}
     </div>
   );

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { LogOut } from "lucide-react";
-import { api } from "../api";
-import { connection, readOnly, useConnection } from "../connection";
+import { api, peek } from "../api";
+import { connection, readOnly, useConnection, useRead } from "../connection";
 import type { LlmDefaults, LlmUsage, ProviderPlan, User } from "../types";
 import CurrencySelect from "./CurrencySelect";
 
@@ -126,7 +126,7 @@ function UsageSection({ usage, autoCheck, priceIn, setPriceIn, priceOut, setPric
           )}
         </div>
       )}
-      {!usage || usage.totals.calls === 0 ? (
+      {!usage ? <p className="hint">Loading…</p> : usage.totals.calls === 0 ? (
         <p className="hint">No LLM calls recorded yet — usage appears here after you generate a plan, import a conversation or run a test.</p>
       ) : (
         <>
@@ -211,10 +211,10 @@ export default function ProfileTab({ currentUser, onUserUpdate, logout }: {
   const [planSystemPrompt, setPlanSystemPrompt] = useState(initial.planSystemPrompt);
   const [displayName, setDisplayName] = useState(initial.displayName);
 
-  useEffect(() => {
-    api.get<LlmDefaults>("/llm/defaults").then(setDefaults).catch(() => {});
-    api.get<LlmUsage>("/llm/usage").then(setUsage).catch(() => {});
-  }, []);
+  useRead(() => Promise.all([
+    peek<LlmDefaults>("/llm/defaults").then(setDefaults),
+    peek<LlmUsage>("/llm/usage").then(setUsage),
+  ]));
 
   function fill(u: User) {
     const f = formOf(u);

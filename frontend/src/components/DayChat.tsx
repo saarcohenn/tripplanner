@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   Check, Eraser, Hourglass, MapPin, Search, Send, Sparkles, TriangleAlert, Undo2,
 } from "lucide-react";
-import { api } from "../api";
+import { api, peek } from "../api";
+import { useRead } from "../connection";
 import { fmtDayLabel } from "../plan";
 import { same } from "../planMerge";
 import { planStore, usePlan } from "../planStore";
@@ -33,14 +34,12 @@ export default function DayChat({ tripId, day, llmReady, onApply }: {
   const [applying, setApplying] = useState<string | null>(null); // the day's id
   const logRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  useRead(() => {
     const thread = () => store.get().chats[day.id]?.messages;
     const had = thread();
-    // In the background: a history that can't load right now mustn't put the whole app offline.
-    api.get<{ messages: ChatMessage[] }>(`/trips/${tripId}/plan/chat?day_id=${encodeURIComponent(day.id)}`, { background: true })
-      .then((r) => { if (thread() === had) store.chat(day.id, { messages: r.messages }); }) // unless an answer came first
-      .catch(() => { /* an empty thread is the normal case */ });
-  }, [store, tripId, day.id]);
+    return peek<{ messages: ChatMessage[] }>(`/trips/${tripId}/plan/chat?day_id=${encodeURIComponent(day.id)}`)
+      .then((r) => { if (thread() === had) store.chat(day.id, { messages: r.messages }); }); // unless an answer came first
+  }, day.id);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });

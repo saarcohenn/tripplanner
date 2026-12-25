@@ -320,8 +320,11 @@ async function networkFirst(event, key) {
   const live = await settle(network, boot ? (weak ? 0 : BOOT_WAIT_MS) : Infinity);
   if (live) { weakUntil = 0; return live; }
 
-  weakUntil = Date.now() + 30_000;
-  instead = why;
+  // One given up on set out a minute ago, which says nothing about the connection now.
+  if (!stop.signal.aborted) {
+    weakUntil = Date.now() + 30_000;
+    instead = why;
+  }
   const copy = await caches.match(key, { cacheName: DATA });
   if (copy) return saying(why, copy); // stamped x-tp-copy / x-tp-saved-at when it was stored
   try { return await network; } catch { return saying(why, offlineReply()); }

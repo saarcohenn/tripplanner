@@ -15,8 +15,8 @@ const vite = await createServer({
   root: new URL("..", import.meta.url).pathname, configFile: false, appType: "custom", logLevel: "error",
   server: { middlewareMode: true, watch: null, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true, include: [] },
 });
-const { api, quietly } = await vite.ssrLoadModule("/src/api.ts");
-const { connection } = await vite.ssrLoadModule("/src/connection.ts");
+const { api, lastChange, newSession, onUnauthorized, peek, quietly } = await vite.ssrLoadModule("/src/api.ts");
+const { connection, readOnly } = await vite.ssrLoadModule("/src/connection.ts");
 after(() => vite.close());
 
 const answer = (status, body, headers) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -105,4 +105,80 @@ test("a read nobody asked for, lost once: read again after a moment, and the app
 test("a read nobody asked for, and nothing gets through: then it's offline", async () => {
   const { got, tries, shown } = await readQuietly(noAnswer, { gone: true });
   assert.deepEqual([got.name, tries, shown], ["OfflineError", 1, [true]]);
+});
+
+test("the same begun while the app was offline: once it's live again, how that read ends says nothing about it", async () => {
+  const live = () => { connection.live(); connection.fresh(); };
+  connection.unreachable(null);
+  assert.ok(readOnly());
+  let end;
+  line = () => new Promise((yes) => { end = yes; });
+  const copy = () => answer(200, { id: "old" }, { "x-tp-copy": "1", "x-tp-saved-at": "2026-12-01T08:00:00Z" });
+  const hanging = peek("/trips");
+  await settle();
+  live();
+  end(copy()); // the service worker has given up on it, and hands out what it has
+  await hanging;
+  assert.ok(!readOnly());
+  // Still offline, it does: the page shows the copy.
+  connection.unreachable(null);
+  const another = peek("/trips");
+  await settle();
+  end(copy());
+  assert.deepEqual([await another, readOnly()], [{ id: "old" }, true]);
+  live();
+  // Lost only then: nobody else would ask again, so it goes out once more.
+  connection.unreachable(null);
+  line = () => new Promise((_, no) => { end = no; });
+  const lost = peek("/trips");
+  await settle();
+  live();
+  line = async () => answer(200, { id: 2 });
+  end(new Error("lost"));
+  assert.deepEqual([await lost, readOnly()], [{ id: 2 }, false]);
+});
+
+test("which change was the last that worked goes by when it was made, not by when its answer came", async () => {
+  const [ends, make] = [[], (url) => api.put(url, {}).catch((e) => e)];
+  line = () => new Promise((yes) => ends.push(yes));
+  const at = Date.now();
+  const both = [make("/todos/1"), make("/todos/2")]; // one tap: out of a field and onto a box
+  await settle();
+  mock.timers.tick(300);
+  ends[0](answer(404, { error: "not found" }));
+  assert.equal((await both[0]).status, 404);
+  const refused = Date.now();
+  mock.timers.tick(50);
+  ends[1](answer(200, {}));
+  await both[1];
+  assert.equal(lastChange(), at);
+  assert.ok(lastChange() < refused, "it was on its way already, so why the other wasn't saved stays on screen");
+  mock.timers.tick(1000);
+  line = async () => answer(200, {});
+  await api.get("/trips");
+  assert.equal(lastChange(), at, "a read changes nothing");
+  await make("/todos/3");
+  assert.equal(lastChange(), Date.now());
+});
+
+test("what was sent before somebody else signed in says nothing to them, whatever becomes of it", async (t) => {
+  let signedOut = 0;
+  t.after(onUnauthorized(() => { signedOut++; }));
+  const ended = async (end) => {
+    const waiting = [];
+    line = () => new Promise((yes, no) => waiting.push({ yes, no }));
+    const asked = [api.put("/trips/1", { notes: "typed" }), api.get("/notifications")].map((r) => r.catch((e) => e));
+    await settle();
+    newSession();
+    waiting.forEach(end);
+    return (await Promise.all(asked)).map((e) => e.status);
+  };
+  assert.deepEqual(await ended(({ yes }) => yes(answer(401, { error: "Not authenticated" }))), [401, 401]);
+  assert.deepEqual(await ended(({ yes }) => yes(answer(200, { items: ["of the one before"] }))), [401, 401]);
+  await ended(({ no }) => no(new Error("lost")));
+  assert.deepEqual([signedOut, connection.get().offline], [0, false]);
+  // Their own session over: that does count.
+  line = async () => answer(401, { error: "Not authenticated" });
+  await assert.rejects(api.get("/trips"), { status: 401 });
+  assert.equal(signedOut, 1);
 });

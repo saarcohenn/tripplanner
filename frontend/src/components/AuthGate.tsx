@@ -13,7 +13,11 @@ const WHY: Record<Blocker, string> = {
   cookies: "The server refuses this site's cookies. Clear this site's data in your browser's settings, then log in.",
 };
 
-export default function AuthGate({ onLogin }: { onLogin: (user: User) => void }) {
+export default function AuthGate({ onLogin, onSend }: {
+  onLogin: (user: User) => void;
+  /** The form is on its way (true), or has been answered. */
+  onSend: (out: boolean) => void;
+}) {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -34,6 +38,7 @@ export default function AuthGate({ onLogin }: { onLogin: (user: User) => void })
     setOfflineNote(null);
     if (!email || !password) return setError("Email and password are required");
     setBusy(true);
+    onSend(true);
     try {
       if (mode === "login") {
         const r = await api.post<{ user: User }>("/auth/login", { email, password });
@@ -50,6 +55,7 @@ export default function AuthGate({ onLogin }: { onLogin: (user: User) => void })
       if (e instanceof OfflineError) setOfflineNote(`TripPlanner can't be reached, so you can't ${mode === "login" ? "log in" : "sign up"} yet.`);
       else setError(e.message);
     } finally {
+      onSend(false);
       setBusy(false);
     }
   }

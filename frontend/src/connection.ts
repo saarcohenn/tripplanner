@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 /**
  * Whether TripPlanner can be reached right now, and whether what's on screen is the copy the
@@ -119,6 +119,24 @@ export function blocker({ status }: Pick<Connection, "status">): Blocker {
 /** Plan and Overview take no edits: offline, or showing the copy (see Connection). */
 export function readOnly(c: Connection = state): boolean {
   return c.offline || c.copyFrom != null;
+}
+
+/**
+ * What a page reads by itself: as it opens, when `also` changes, and again once the line is back after a gap. Read
+ * just once and lost, it left the page empty until it was opened again. Lost while everything else gets through, the
+ * app isn't offline and no gap ever ends, so then it's read again after a while.
+ */
+export function useRead(read: () => Promise<unknown>, also?: unknown) {
+  const ro = readOnly(useConnection());
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    if (ro) return;
+    let [timer, closed] = [0, false];
+    read().catch((e) => {
+      if (e instanceof OfflineError && !closed) timer = window.setTimeout(() => setAgain((n) => n + 1), 20_000);
+    });
+    return () => { closed = true; window.clearTimeout(timer); };
+  }, [ro, also, again]);
 }
 
 /**

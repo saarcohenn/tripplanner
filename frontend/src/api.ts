@@ -40,6 +40,15 @@ export type SendOpts = ReadOpts & {
 /** A change that went out and got no answer. */
 const UNSURE = "No answer from TripPlanner, so this change may not have been saved. Check it once TripPlanner answers again.";
 
+/** When the last change that worked set out. */
+let changed = 0;
+export const lastChange = () => changed;
+
+/** Counts who signs in and out here. */
+let session = 0;
+export const newSession = () => { session++; };
+export const thisSession = () => session;
+
 const unauthorized = new Set<() => void>();
 /** Called when the server says the session is gone (a 401): App shows the login screen. */
 export function onUnauthorized(fn: () => void): () => void {
@@ -48,6 +57,7 @@ export function onUnauthorized(fn: () => void): () => void {
 }
 
 async function http<T>(method: string, url: string, body?: unknown, opts: SendOpts = {}): Promise<Read<T>> {
+  const [sent, mine] = [Date.now(), session];
   // A change is refused before anything is sent when the app knows it can't get through: the phone
   // says it has no network, or TripPlanner wasn't answering and still isn't (asked again first,
   // since the connection may be back). Only then is "nothing changed" true. A change sent with no
@@ -58,7 +68,7 @@ async function http<T>(method: string, url: string, body?: unknown, opts: SendOp
   }
   // `status`: what answered in TripPlanner's place, null if nothing did, undefined if that isn't known.
   const unreachable = (status?: number | null) => {
-    if (!opts.background && !opts.abandoned?.()) connection.unreachable(status);
+    if (!opts.background && !opts.abandoned?.() && mine === session) connection.unreachable(status);
     if (method === "GET") return new OfflineError("TripPlanner can't be reached, and this isn't saved on this phone yet.");
     // Turned away with a redirect or a 4xx (a sign-in, cookies too big), it never got to TripPlanner.
     if (status && status >= 300 && status < 500) return new OfflineError("TripPlanner can't be reached, so nothing was changed.", false);
@@ -86,6 +96,9 @@ async function http<T>(method: string, url: string, body?: unknown, opts: SendOp
     // fetch rejects only when no answer came back at all ("Load failed" on iOS).
     throw unreachable(null);
   }
+  // Sent before somebody signed in or out here, it isn't for whoever is here now. A change that was stuck on
+  // the line until its session was over got a 401, and that signed out the next person.
+  if (mine !== session) throw Object.assign(new Error("Signed out meanwhile."), { status: 401 });
   // A body too big is refused by whatever sits in front with a limit (a proxy answers in HTML), and
   // no connection would ever get it through: an error, not offline.
   if (res.status === 413 && !isJson(res)) throw Object.assign(new Error("That's too big to send."), { status: 413 });
@@ -123,6 +136,7 @@ async function http<T>(method: string, url: string, body?: unknown, opts: SendOp
   // With its status, so a caller can tell a trip that is gone (403/404) from any other error, and
   // what else it said (a plan's save made on an older version gets the newer one back).
   if (!res.ok) throw Object.assign(new Error((data as any).error || `${method} ${url} failed (${res.status})`), { status: res.status, body: data });
+  if (method !== "GET") changed = sent;
   return { data: data as T, savedAt, replayed: res.headers.has("idempotency-replayed") };
 }
 
@@ -227,9 +241,19 @@ export const api = {
   }),
 };
 
-/** A read nobody asked for that comes with opening a day or a stop: losing it mustn't close the day being edited.
- *  Offline, the copy will do. */
-export const peek = <T>(url: string) => (readOnly() ? api.get<T>(url) : quietly((opts) => api.get<T>(url, opts)));
+/** A read nobody asked for that comes with opening a page, a day or a stop: losing it mustn't close the day being
+ *  edited. Offline, the copy will do, and once the app is live again, how it ends says nothing about that: lost, it
+ *  goes out once more. */
+export async function peek<T>(url: string): Promise<T> {
+  if (readOnly()) {
+    try {
+      return await api.get<T>(url, { abandoned: () => !readOnly() });
+    } catch (e) {
+      if (readOnly() || !(e instanceof OfflineError)) throw e;
+    }
+  }
+  return quietly((opts) => api.get<T>(url, opts));
+}
 
 export function gmapsLink(p: { gmaps_url?: string; lat: number | null; lng: number | null; name: string }) {
   if (p.gmaps_url) return p.gmaps_url;

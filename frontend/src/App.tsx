@@ -3,7 +3,7 @@ import {
   ArrowLeft, Bell, CalendarDays, CloudOff, Compass, Ellipsis, Hourglass, House, LogOut, MapPin, Moon, Plus, Sun,
   Trash2, TriangleAlert, Wallet, X,
 } from "lucide-react";
-import { api, onUnauthorized, quietly, type ReadOpts } from "./api";
+import { api, lastChange, newSession, onUnauthorized, quietly, thisSession, type ReadOpts } from "./api";
 import { clearOfflineCopy, connection, OfflineError, probeServer, readOnly, useConnection } from "./connection";
 import { useDialog, useEscape } from "./popups";
 import { forgetForms } from "./forms";
@@ -194,6 +194,7 @@ export default function App() {
   // What TripPlanner said no to. It's about what was just done, so it goes with the page, and with the
   // next change that works.
   const [refusal, setRefusal] = useState<string | null>(null);
+  const refusedAt = useRef(0);
   useLayoutEffect(() => setRefusal(null), [userId, selectedId, tab]);
   const [menuOpen, setMenuOpen] = useState(false);
   const drawerRef = useDialog<HTMLDivElement>(menuOpen, () => setMenuOpen(false));
@@ -353,8 +354,11 @@ export default function App() {
     setUnreadCount(r.unread);
   }, []);
 
-  // Offline is a state the offline notice shows, not an error for the red banner.
-  const showError = (e: unknown) => { if (!(e instanceof OfflineError)) setError(String((e as Error).message)); };
+  // Offline is a state the offline notice shows, not an error for the red banner. Nor is a 401: the login screen
+  // comes by itself, or it's about whoever was signed in here before.
+  const showError = (e: unknown) => {
+    if (!(e instanceof OfflineError) && (e as { status?: number }).status !== 401) setError(String((e as Error).message));
+  };
   // The first loads count as app start (ReadOpts.boot): on a weak signal they show the copy.
   useEffect(() => { if (authState === "ready") loadTrips({ boot: true }).catch(showError); }, [loadTrips, authState]);
   useEffect(() => { if (authState === "ready") loadDetail({ boot: true }).catch(showError); }, [loadDetail, authState]);
@@ -401,7 +405,9 @@ export default function App() {
 
   /** Call after any mutation: refresh data; the plan-watcher effect below reacts to version drift. */
   const refresh = useCallback(async () => {
-    setRefusal(null);
+    // Not with one that was already on its way: a tap out of a field onto a box saves both, and the one that
+    // worked wiped away at once why the other hadn't.
+    if (lastChange() > refusedAt.current) setRefusal(null);
     try {
       await refreshQuietly();
     } catch (e) {
@@ -428,6 +434,7 @@ export default function App() {
       const { status, message } = (reason ?? {}) as { status?: number; message?: string };
       if (!status || status === 401) return; // a crash, or the session ended: each has its own way
       setMenuOpen(false); // it covers this too
+      refusedAt.current = Date.now();
       setRefusal(message === "not found" ? "That was deleted in the meantime, so nothing was saved."
         : status !== 500 && message ? message : "That didn't work. Try again.");
       if (status === 403 || status === 404) refreshQuietly().catch(() => {}); // what's still there, and still yours
@@ -438,6 +445,8 @@ export default function App() {
 
   // Set when the sign-in check failed for want of a connection (and with no copy to open instead).
   const bootFailedOffline = useRef(false);
+  /** The login screen's form is on its way. */
+  const loggingIn = useRef(false);
   /** The catch-ups that still wait for an answer. */
   const runs = useRef(new Set<AbortController>());
 
@@ -445,6 +454,7 @@ export default function App() {
   const signedOut = useCallback(async () => {
     // A late answer to something asked for before this would put this account back on screen.
     order.current.list = order.current.trip = ++order.current.sent;
+    newSession();
     runs.current.forEach((r) => r.abort());
     setLost(0);
     forgetTrip();
@@ -467,6 +477,8 @@ export default function App() {
 
   /** A new session (login, or the first admin set up): the copy was the previous session's. */
   const signedIn = useCallback(async (user: User) => {
+    newSession();
+    bootFailedOffline.current = false;
     forgetTrip();
     await clearOfflineCopy();
     connection.fresh();
@@ -478,11 +490,17 @@ export default function App() {
   // are), so the installed app opens on the trip instead of the login screen. That user is on screen
   // only while the app is read-only, where Profile doesn't open, until catching up reads the real
   // one. With no copy, it's the login screen, and catching up checks again once the connection is back.
+  // Somebody tapping "Log in" there is often how the app notices that it is. From then on it's the log-in
+  // that counts: the check's answer, late or in between, put them back on the login screen.
   const checkSession = useCallback(async () => {
+    const mine = thisSession();
+    const late = () => loggingIn.current || mine !== thisSession();
     try {
       const bootstrap = await api.get<{ needsSetup: boolean }>("/auth/bootstrap-status", { boot: true });
+      if (late()) return;
       if (bootstrap.needsSetup) return setAuthState("needsSetup");
       const me = await api.get<{ user: User | null }>("/auth/me", { boot: true });
+      if (late()) return;
       bootFailedOffline.current = false;
       if (!me.user) return void signedOut();
       const id = me.user.id;
@@ -490,11 +508,17 @@ export default function App() {
       setCurrentUser(me.user);
       setAuthState("ready");
     } catch (e) {
+      if (late()) return;
       bootFailedOffline.current = e instanceof OfflineError;
       setAuthState("loggedOut");
     }
   }, [signedOut]);
   useEffect(() => { void checkSession(); }, [checkSession]);
+  /** The login screen's form goes out, or has been answered. If it didn't sign anybody in, the check it held up is due. */
+  const loginSent = (out: boolean) => {
+    loggingIn.current = out;
+    if (!out && bootFailedOffline.current && !connection.get().offline) void checkSession();
+  };
 
   // The session lives on the server, so only the server can end it: offline, logging out would
   // look done and then quietly come back on the next load with signal. Asked first, since the
@@ -545,7 +569,7 @@ export default function App() {
         // screen, even when it's the trip this began with, picked away from and back to. Again if
         // that read is let go too (another pick while it was out), a few times at most.
         let openLive = pickedRef.current === selectedId ? tripLive : null;
-        for (let tries = 0; openLive === null && tries < 3; tries++) openLive = await latestLoadDetail.current();
+        for (let tries = 0; openLive === null && tries < 3; tries++) openLive = await latestLoadDetail.current(opts);
         if (live && tripsLive && openLive) {
           runs.current.forEach((r) => { if (r !== out) r.abort(); });
           gotThrough();
@@ -553,7 +577,7 @@ export default function App() {
         }
         loadNotifications().catch(() => {});
         void loadAppConfig();
-      } else if (authState === "loggedOut" && bootFailedOffline.current) {
+      } else if (authState === "loggedOut" && bootFailedOffline.current && !loggingIn.current) {
         await checkSession();
       }
     })().finally(() => { window.clearTimeout(end); runs.current.delete(out); })])
@@ -771,7 +795,7 @@ export default function App() {
     return <SetupAdminForm onDone={(user) => { void signedIn(user); }} />;
   }
   if (authState === "loggedOut") {
-    return <AuthGate onLogin={(user) => { void signedIn(user); }} />;
+    return <AuthGate onSend={loginSent} onLogin={(user) => { void signedIn(user); }} />;
   }
 
   // A trip picked offline that has no copy: named, with the way back to the one that is kept.

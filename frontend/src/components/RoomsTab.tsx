@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { api } from "../api";
+import { api, peek } from "../api";
+import { useRead } from "../connection";
 import { useEscape } from "../popups";
 import type { Room, RoomMember, Trip, User } from "../types";
 
@@ -26,10 +27,9 @@ function RoomCard({ room, currentUser, trips, reloadTrips }: {
   const roomTrips = trips.filter((t) => t.room_id === room.id);
   const otherTrips = trips.filter((t) => t.room_id !== room.id);
 
-  function reload() {
-    api.get<RoomMember[]>(`/rooms/${room.id}/members`).then(setMembers).catch(() => {});
-  }
-  useEffect(() => { if (open) reload(); }, [open]);
+  const read = () => peek<RoomMember[]>(`/rooms/${room.id}/members`).then(setMembers);
+  const reload = () => void read().catch(() => {});
+  useRead(async () => { if (open) await read(); }, open);
 
   useEffect(() => {
     function onDocMouseDown(e: MouseEvent) {
@@ -192,9 +192,11 @@ export default function RoomsTab({ currentUser }: { currentUser: User }) {
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const reload = () => api.get<Room[]>("/rooms").then(setRooms).catch(() => {});
-  const reloadTrips = () => api.get<Trip[]>("/trips").then(setTrips).catch(() => {});
-  useEffect(() => { reload(); reloadTrips(); }, []);
+  const read = () => peek<Room[]>("/rooms").then(setRooms);
+  const readTrips = () => peek<Trip[]>("/trips").then(setTrips);
+  const reload = () => read().catch(() => {});
+  const reloadTrips = () => readTrips().catch(() => {});
+  useRead(() => Promise.all([read(), readTrips()]));
 
   async function create() {
     if (!newName.trim()) return;
@@ -222,6 +224,7 @@ export default function RoomsTab({ currentUser }: { currentUser: User }) {
         <button className="primary nowrap" disabled={creating || !newName.trim()} onClick={create}>+ Create room</button>
       </div>
       <div className="leg-list">
+        {!rooms && <p className="hint">Loading…</p>}
         {(rooms || []).map((r) => (
           <RoomCard key={r.id} room={r} currentUser={currentUser} trips={trips} reloadTrips={reloadTrips} />
         ))}
