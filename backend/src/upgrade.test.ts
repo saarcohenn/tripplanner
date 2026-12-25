@@ -24,3 +24,7 @@ test("a database from the first release gets every table and column a new one ha
   const first = fs.readFileSync(new URL("./first-release.sql", import.meta.url), "utf8");
   assert.deepEqual(await columns("old", first), await columns("new"));
 });
+
+test("a column that can't be added stops the start: without it, every save that names it would fail", async () => {
+  await assert.rejects(columns("odd", "CREATE VIEW trips AS SELECT 1 AS id"), /add a column to a view/i);
+});

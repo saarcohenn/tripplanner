@@ -175,7 +175,7 @@ Rules:
 - Extract ONLY what the text actually says. You must NEVER invent cities, attractions, restaurants, hotels or dates the traveller did not mention — not even obvious ones, not even to be helpful. An empty list is the correct answer when the text names nothing.
 - The trip's current contents are listed below. Anything already there must NOT be proposed again. When the text mentions a city the trip already has, put that city's existing id in "existing_leg_id" and do not add a new leg for it.
 - Attach every place to the city it belongs to by name in "city", matching the leg list below where the city is already there.
-- Trip-level fields: propose a value ONLY where the trip's current value is missing or unknown. If the traveller already set a name, dates, home city, budget or currency, leave that field out entirely — you are filling blanks, not correcting them.
+- Trip-level fields: propose a value ONLY where the trip's current value is missing or unknown. If the traveller already set a name, dates, home city, budget or currency, leave that field out entirely — you are filling blanks, not correcting them. One exception: with a budget or a price, always give the currency the text states it in.
 - Dates: only give a date the text actually determines. "Ten days in October" without a year or a start day is not a date — leave it null and say so in the summary.
 - Estimate lat/lng only for well-known cities and famous places you are confident about; otherwise null.
 - Keep city and place names in English when a well-known English name exists, otherwise keep the original. Any input language is fine, including Hebrew.

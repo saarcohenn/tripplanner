@@ -8,11 +8,11 @@ import type { ImportProposal } from "../types";
 type Section = "legs" | "places" | "todos" | "bookings";
 type Picked = Record<Section, Set<number>> & { trip: boolean; notes: boolean };
 
-const SECTION_META: { key: Section; label: string; Icon: typeof MapPin }[] = [
-  { key: "legs", label: "Cities", Icon: Plane },
-  { key: "places", label: "Places", Icon: MapPin },
-  { key: "bookings", label: "Bookings", Icon: BedDouble },
-  { key: "todos", label: "Todos", Icon: ListTodo },
+const SECTION_META: { key: Section; one: string; label: string; Icon: typeof MapPin }[] = [
+  { key: "legs", one: "city", label: "Cities", Icon: Plane },
+  { key: "places", one: "place", label: "Places", Icon: MapPin },
+  { key: "bookings", one: "booking", label: "Bookings", Icon: BedDouble },
+  { key: "todos", one: "todo", label: "Todos", Icon: ListTodo },
 ];
 
 /** Everything not already in the trip starts ticked; anything that is starts unticked. */
@@ -78,6 +78,9 @@ export default function TripImportPanel({ tripId, llmReady, placeholder, onAppli
     () => (picked ? SECTION_META.reduce((n, s) => n + picked[s.key].size, 0) : 0),
     [picked]
   );
+  // Dates, a budget or a note: saved as well, but not items that are counted.
+  const more = !!proposal && !!picked
+    && ((picked.trip && Object.keys(proposal.trip).length > 0) || (picked.notes && !!proposal.notes));
 
   async function preview() {
     setBusy(true);
@@ -116,8 +119,9 @@ export default function TripImportPanel({ tripId, llmReady, placeholder, onAppli
         todos: proposal.todos.filter((_, i) => picked.todos.has(i)),
         bookings: proposal.bookings.filter((_, i) => picked.bookings.has(i)),
       });
-      const parts = Object.entries(r.added).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`);
-      setDone(parts.length ? `Added ${parts.join(", ")}.` : "Nothing to add — the trip already had all of it.");
+      const parts = SECTION_META.map(({ key, one, label }) => [r.added[key], r.added[key] === 1 ? one : label.toLowerCase()] as const)
+        .filter(([n]) => n > 0).map((p) => p.join(" "));
+      setDone(parts.length ? `Added ${parts.join(", ")}.` : more ? "Saved to the trip." : "Nothing to add — the trip already had all of it.");
       setProposal(null);
       setPicked(null);
       setText("");
@@ -210,13 +214,13 @@ export default function TripImportPanel({ tripId, llmReady, placeholder, onAppli
             </label>
           )}
 
-          {total === 0 && Object.keys(proposal.trip).length === 0 && (
+          {total === 0 && Object.keys(proposal.trip).length === 0 && !proposal.notes && (
             <p className="hint">Nothing new here — the trip already covers everything in that text.</p>
           )}
 
           <div className="row">
             <button className="primary" onClick={apply} disabled={applying}>
-              {applying ? "Adding…" : `Add ${total} ${total === 1 ? "item" : "items"} to the trip`}
+              {applying ? "Adding…" : total || !more ? `Add ${total} ${total === 1 ? "item" : "items"} to the trip` : "Save to the trip"}
             </button>
             <button className="btn-icon" onClick={() => { setProposal(null); setPicked(null); }} disabled={applying}>
               <Undo2 size={14} /> Back

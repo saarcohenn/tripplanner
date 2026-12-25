@@ -128,8 +128,12 @@ test("an invite sent twice: joined and told once, and no \"already a member\"", 
   const key = crypto.randomUUID();
   await post(`/api/rooms/${room}/invite`, { identifier: "second@example.com", role: "editor" }, key);
   const again = await post(`/api/rooms/${room}/invite`, { identifier: "second@example.com", role: "editor" }, key);
-  assert.deepEqual([again.status, again.body], [200, { ok: true }]);
+  assert.deepEqual([again.status, again.replayed, again.body.ok], [200, "true", true]);
   assert.equal(count("notifications"), told + 1);
+  // Taken out of the room since: invited again, they join again.
+  db.prepare("DELETE FROM room_members WHERE room_id = ? AND user_id = 2").run(room);
+  assert.equal((await post(`/api/rooms/${room}/invite`, { identifier: "second@example.com", role: "editor" }, key)).replayed, null);
+  assert.ok(db.prepare("SELECT 1 FROM room_members WHERE room_id = ? AND user_id = 2").get(room));
 });
 
 test("no key (an app cached from before): two saves are two", async () => {
@@ -278,6 +282,21 @@ test("deleted since, by somebody else: the same thing again is a new one, not \"
   await again(`/api/trips/${trip}/expenses`, { title: "Coffee", amount: 4 }, "expenses", (e) => e.id);
   await again("/api/trips", { name: "Rome" }, "trips", (t) => t.id);
   await again("/api/import/conversation", { text: exported }, "trips", (r) => r.trip_id);
+});
+
+test("several things added at once, and deleted since: a new save once the last of them is gone", async () => {
+  for (const [url, body] of [
+    [`/api/trips/${trip}/import/apply`, { legs: [{ city: "Pisa" }], places: [{ name: "Tower" }], todos: [{ text: "Book" }], bookings: [{ title: "Train" }] }],
+    [`/api/trips/${trip}/places/import`, { items: [{ name: "A" }, { name: "B" }] }],
+  ] as const) {
+    const key = crypto.randomUUID();
+    const added: [table: string, id: number][] = (await post(url, body, key)).body.rows;
+    assert.ok(added.length >= 2);
+    for (const [i, [table, id]] of added.entries()) {
+      db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id);
+      assert.equal((await post(url, body, key)).replayed, i === added.length - 1 ? null : "true", `${url}: ${i + 1} gone`);
+    }
+  }
 });
 
 test("answers are kept for a day", async () => {

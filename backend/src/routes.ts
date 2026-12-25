@@ -187,8 +187,8 @@ api.post("/rooms/:id/invite", wrap(once((req, res) => {
   db.prepare("INSERT INTO notifications (user_id, message) VALUES (?, ?)").run(
     target.id, `${inviter} added you to "${room.name}" as ${role === "viewer" ? "a viewer" : "an editor"}.`
   );
-  res.json({ ok: true });
-})));
+  res.json({ ok: true, room: roomId, user: target.id });
+}, ({ room, user }) => !user || !!db.prepare("SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ?").get(room, user))));
 
 // ---------- in-app notifications ----------
 api.get("/notifications", wrap((req, res) => {
@@ -262,6 +262,9 @@ function roomForNew(userId: number, asked: unknown): number {
 /** For once(): whether what an earlier save added is still there. */
 const still = (table: string, id = "id") => (added: any) =>
   !!db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(added[id]);
+/** The same for a save that adds several things, its answer listing them as `rows`: until the last is gone. */
+type Row = [table: string, id: number | bigint];
+const anyStill = ({ rows = [] }: { rows?: Row[] }) => !rows.length || rows.some(([table, id]) => still(table)({ id }));
 
 // ---------- trips (scoped to rooms the caller belongs to) ----------
 api.get("/trips", wrap((req, res) => {
@@ -474,7 +477,7 @@ function startJob(tripId: number, kind: "plan" | "advisor", work: () => Promise<
  *  replace the review from before with nothing. */
 function review(answer: string): string {
   const advice = tidy(extractJson(answer));
-  if (!["overall", "drop_suggestions", "pacing_alerts", "day_notes"].some((k) => k in advice)) {
+  if (!["overall", "drop_suggestions", "pacing_alerts", "day_notes"].some((k) => advice[k]?.length)) {
     throw new Error("The AI's answer had no review in it, so nothing was changed. Try again.");
   }
   return JSON.stringify(advice);
@@ -1156,7 +1159,9 @@ api.post("/import/conversation", wrap(once(async (req, res) => {
       db.prepare(`INSERT INTO todos (trip_id, text, category, due_date, source) VALUES (?,?,?,?,'ai')`)
         .run(tripId, td.text, td.category, td.due_date);
     }
-    for (const bk of rowsOf(t.bookings, "title").map(bookingRow)) {
+    // In "€" throughout, a price without a currency of its own is in "€" too, not in dollars.
+    const unread = trip.currency ? "" : str(t.currency);
+    for (const bk of rowsOf(t.bookings, "title").map((b) => bookingRow({ ...b, currency: str(b.currency) || unread }))) {
       db.prepare(
         `INSERT INTO bookings (trip_id, leg_id, kind, title, date, end_date, cost, currency, ref, notes, source)
          VALUES (?,?,?,?,?,?,?,?,?,?,'ai')`
@@ -1197,10 +1202,11 @@ const TRIP_FILLABLE = ["name", "trip_type", "start_date", "end_date", "home_city
  * set would mean a Portugal trip could never be offered EUR — the proposal would list it and then
  * silently drop it, which is worse than not offering it at all.
  */
-function isUnsetTripField(field: string, value: unknown): boolean {
+function isUnsetTripField(field: string, trip: any): boolean {
+  const value = trip[field];
   if (value === null || value === undefined || value === "") return true;
   if (field === "name") return /^(imported trip|new trip)$/i.test(String(value).trim());
-  if (field === "currency") return String(value).toUpperCase() === "USD";
+  if (field === "currency") return String(value).toUpperCase() === "USD" && !Number(trip.budget); // $3000 isn't 3000 in euros
   if (field === "trip_type") return String(value) === "round";
   if (field === "budget") return Number(value) === 0;
   return false;
@@ -1235,25 +1241,32 @@ api.post("/trips/:id/import/preview", wrap(async (req, res) => {
     return { ...place, existing_leg_id: numOrNull(p2.existing_leg_id), exists: placeNames.has(norm(place.name)) };
   });
   const todos = rowsOf(out?.todos, "text").map(todoRow).map((t) => ({ ...t, exists: todoTexts.has(norm(t.text)) }));
-  const bookings = rowsOf(out?.bookings, "title").map(bookingRow)
+  // The currency the text's amounts are in, when they'd be stored in another one: the trip's own, or
+  // dollars for one that can't be read ("€").
+  const trip: any = b.trip;
+  const own = isUnsetTripField("currency", trip) ? "" : trip.currency;
+  const theirs = currencyCode(out?.trip?.currency) || str(out?.trip?.currency);
+  const other = theirs !== own && (own || !currencyCode(theirs)) ? theirs : "";
+  const bookings = rowsOf(out?.bookings, "title").map((bk) => bookingRow({ ...bk, currency: str(bk.currency) || other }))
     .map((bk) => ({ ...bk, exists: bookingKeys.has(`${norm(bk.title)}|${bk.date || ""}`) }));
 
   // Trip-level values are only ever offered for fields the trip hasn't got yet — filling blanks,
   // never correcting the user. Enforced again on apply, so a stale preview can't overwrite either.
-  const trip: any = b.trip;
-  const offered = tripFields(out?.trip);
+  // 5000 EUR is no budget for a trip that counts in ILS: like one that can't be read, it goes in the notes.
+  const said = other && str(out.trip.budget) ? { ...out.trip, currency: "", budget: `${str(out.trip.budget)} ${other}` } : out?.trip;
+  const offered = tripFields(said);
   const blanks: Record<string, any> = {};
   for (const f of TRIP_FILLABLE) {
     const v = offered[f];
     if (v === null || v === "") continue;
-    if (isUnsetTripField(f, trip[f])) blanks[f] = v;
+    if (isUnsetTripField(f, trip)) blanks[f] = v;
   }
 
   res.json({
     summary: str(out?.summary),
     trip: blanks,
     legs, places, todos, bookings,
-    notes: tripNotes(out?.notes, out?.trip),
+    notes: tripNotes(out?.notes, said),
   });
 }));
 
@@ -1265,6 +1278,7 @@ api.post("/trips/:id/import/apply", wrap(once((req, res) => {
   if (!trip) throw Object.assign(new Error("Trip not found"), { status: 404 });
 
   const added = { legs: 0, places: 0, todos: 0, bookings: 0 };
+  const rows: Row[] = [];
 
   const tx = db.transaction(() => {
     const cols: string[] = [];
@@ -1275,7 +1289,7 @@ api.post("/trips/:id/import/apply", wrap(once((req, res) => {
       if (v === null || v === "") continue;
       // Same rule as the preview, re-checked against the trip as it is right now — a preview
       // left open while the trip was edited elsewhere must not overwrite the newer value.
-      if (!isUnsetTripField(f, trip[f])) continue;
+      if (!isUnsetTripField(f, trip)) continue;
       cols.push(f);
       vals.push(v);
     }
@@ -1292,12 +1306,12 @@ api.post("/trips/:id/import/apply", wrap(once((req, res) => {
     // place can attach to a city that only exists because this same apply just created it.
     let seq = (db.prepare("SELECT COALESCE(MAX(seq), -1) AS m FROM legs WHERE trip_id = ?").get(tripId) as { m: number }).m;
     for (const l of rowsOf(body.legs, "city").map((l) => legRow(l, "New city"))) {
-      db.prepare(
+      rows.push(["legs", db.prepare(
         `INSERT INTO legs (trip_id, seq, city, country, arrive_date, arrive_time, depart_date, depart_time, lat, lng)
          VALUES (?,?,?,?,?,?,?,?,?,?)`
       ).run(
         tripId, ++seq, l.city, l.country, l.arrive_date, l.arrive_time, l.depart_date, l.depart_time, l.lat, l.lng
-      );
+      ).lastInsertRowid]);
       added.legs++;
     }
     const legIdByCity = new Map(
@@ -1310,28 +1324,28 @@ api.post("/trips/:id/import/apply", wrap(once((req, res) => {
     for (const raw of rowsOf(body.places, "name")) {
       const p = placeRow(raw);
       const legId = [raw.leg_id, raw.existing_leg_id].map(numOrNull).find((id) => ownLegs.has(id));
-      db.prepare(
+      rows.push(["places", db.prepare(
         `INSERT INTO places (trip_id, leg_id, name, category, lat, lng, duration_min, priority, notes, source)
          VALUES (?,?,?,?,?,?,?,?,?,'ai')`
       ).run(
         tripId, legId ?? legIdByCity.get(norm(p.city)) ?? null, p.name, p.category, p.lat, p.lng, p.duration_min,
         p.priority, p.notes
-      );
+      ).lastInsertRowid]);
       added.places++;
     }
     for (const t of rowsOf(body.todos, "text").map(todoRow)) {
-      db.prepare(`INSERT INTO todos (trip_id, text, category, due_date, source) VALUES (?,?,?,?,'ai')`)
-        .run(tripId, t.text, t.category, t.due_date);
+      rows.push(["todos", db.prepare(`INSERT INTO todos (trip_id, text, category, due_date, source) VALUES (?,?,?,?,'ai')`)
+        .run(tripId, t.text, t.category, t.due_date).lastInsertRowid]);
       added.todos++;
     }
     for (const bk of rowsOf(body.bookings, "title").map(bookingRow)) {
-      db.prepare(
+      rows.push(["bookings", db.prepare(
         `INSERT INTO bookings (trip_id, leg_id, kind, title, ref, date, end_date, cost, currency, notes, source)
          VALUES (?,?,?,?,?,?,?,?,?,?,'ai')`
       ).run(
         tripId, legIdByCity.get(norm(bk.city)) ?? null, bk.kind, bk.title, bk.ref, bk.date, bk.end_date, bk.cost,
         bk.currency || currency, bk.notes
-      );
+      ).lastInsertRowid]);
       added.bookings++;
     }
     return cols.length > 0 || !!str(body.notes);
@@ -1339,8 +1353,8 @@ api.post("/trips/:id/import/apply", wrap(once((req, res) => {
   const changed = tx();
   // The planner never hears of a to-do: one alone leaves the plan up to date, as it does on its own page.
   if (changed || added.legs || added.places || added.bookings) bumpPlanVersion(tripId);
-  res.json({ added });
-})));
+  res.json({ added, rows });
+}, anyStill)));
 
 // ---------- Google Places (English search + photos) ----------
 // The Maps key can come from Settings (DB) or the GOOGLE_MAPS_API_KEY env var (docker-compose).
@@ -1590,21 +1604,22 @@ api.post(`/trips/:id/places/import`, wrap(once((req, res) => {
     `INSERT INTO places (trip_id, leg_id, name, category, lat, lng, duration_min, priority, notes, gmaps_url, status, source)
      VALUES (?, ?, ?, ?, ?, ?, 90, 'want', ?, ?, 'active', 'import')`
   );
-  const tx = db.transaction((rows: ImportCandidate[]) => {
-    for (const it of rows) {
+  const rows: Row[] = [];
+  const tx = db.transaction((items: ImportCandidate[]) => {
+    for (const it of items) {
       // A candidate that carries a `note` field at all came from the share link, and its note is
       // authoritative even when empty — the address there restates the name and is already
       // covered by the coordinates and the Maps link. Takeout candidates have no note field, so
       // they keep the address as the stand-in they always had.
       const notes = typeof it.note === "string" ? it.note : (it.address || "");
       const legId = auto ? nearestLegId(legs, it.lat, it.lng) : explicitLeg;
-      insert.run(tripId, legId, it.name, category, it.lat, it.lng, notes, it.gmaps_url || "");
+      rows.push(["places", insert.run(tripId, legId, it.name, category, it.lat, it.lng, notes, it.gmaps_url || "").lastInsertRowid]);
     }
   });
   tx(items);
   bumpPlanVersion(tripId);
-  res.json({ imported: items.length });
-})));
+  res.json({ imported: items.length, rows });
+}, anyStill)));
 
 // ---------- FX rates (fx.ts: day rates from the ECB via Frankfurter, today's from open.er-api) ----------
 /**

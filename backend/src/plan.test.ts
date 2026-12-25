@@ -263,7 +263,7 @@ test("an AI answer without a review in it leaves the review alone and says so", 
   ai = JSON.stringify({ ...plan("one"), overall: "Rest after the Forum." });
   await call("POST", `/trips/${id}/generate-plan`);
   const was = await until(() => stored(id));
-  for (const answer of ["[]", "{}", '{"error":"I cannot review this plan"}']) {
+  for (const answer of ["[]", "{}", '{"error":"I cannot review this plan"}', '{"overall":null}', '{"overall":"","pacing_alerts":[],"day_notes":[]}']) {
     ai = answer;
     const { body: job } = await call("POST", `/trips/${id}/advise`);
     const done: any = await until(() => db.prepare("SELECT * FROM plan_jobs WHERE id = ? AND status != 'running'").get(job.id) as any);

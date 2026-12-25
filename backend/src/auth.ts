@@ -44,14 +44,9 @@ export function createSession(userId: number): string {
 }
 
 export function parseSidCookie(req: { headers: { cookie?: string } }): string | null {
-  const cookie = req.headers.cookie;
-  if (!cookie) return null;
-  const match = cookie.split(";").map((c) => c.trim()).find((c) => c.startsWith("sid="));
-  try {
-    return match ? decodeURIComponent(match.slice(4)) : null;
-  } catch {
-    return null; // "%zz", from something else at this address: not signed in, instead of an error on every page
-  }
+  // Only what createSession makes: something else on the same domain may have a "sid" of its own, and
+  // the browser sends both.
+  return /(?:^|;)\s*sid=([0-9a-f]{64})\s*(?:;|$)/.exec(req.headers.cookie ?? "")?.[1] ?? null;
 }
 
 export function setSidCookie(res: { setHeader: (name: string, value: string) => void }, token: string) {

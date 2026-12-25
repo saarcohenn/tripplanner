@@ -32,6 +32,7 @@ const ids: Record<string, number> = {};
 async function call(as: Who, method: string, url: string, body: unknown = {}): Promise<{ status: number; body: any }> {
   const res = await fetch(`${base}/api${url}`, {
     method, headers: { cookie: cookies[as], "content-type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(5000), // a trip's events, let through by mistake, never end
   });
   return { status: res.status, body: await res.json().catch(() => null) };
 }
@@ -86,11 +87,11 @@ function reads(): Request[] {
   ].map((url) => ["GET", url]);
 }
 
-function writes(): Request[] {
+function writes(as: Who): Request[] {
   const trip = `/trips/${ids.trip}`;
   return [
     ["PUT", trip, { name: "X" }],
-    ["PUT", `${trip}/room`, { room_id: ids.room }],
+    ["PUT", `${trip}/room`, { room_id: db.prepare("SELECT id FROM rooms WHERE owner_id = ?").pluck().get(users[as]) }],
     ...CHILDREN.flatMap(([kind, body]): Request[] => [
       ["POST", `${trip}/${kind}`, body], ["PUT", `/${kind}/${ids[kind]}`, body], ["DELETE", `/${kind}/${ids[kind]}`],
     ]),
@@ -127,13 +128,13 @@ async function letThrough(as: Who, requests: Request[]) {
 test("somebody it isn't shared with reads and changes nothing", async () => {
   const was = everything();
   // Reading a file with places in it is part of an import, and changes nothing by itself.
-  assert.deepEqual(await letThrough("stranger", [...reads(), ...writes(), ["POST", `/trips/${ids.trip}/places/import-preview`, { text: "{}" }]]), []);
+  assert.deepEqual(await letThrough("stranger", [...reads(), ...writes("stranger"), ["POST", `/trips/${ids.trip}/places/import-preview`, { text: "{}" }]]), []);
   assert.equal(everything(), was);
 });
 
 test("somebody with view-only access changes nothing", async () => {
   const was = everything();
-  assert.deepEqual(await letThrough("viewer", writes()), []);
+  assert.deepEqual(await letThrough("viewer", writes("viewer")), []);
   assert.equal(everything(), was);
 });
 
@@ -144,10 +145,15 @@ test("a new trip goes to a room where whoever adds it may change things, not to 
     (await call("viewer", "POST", "/import/conversation", { text })).body.trip_id,
   ];
   for (const id of added) assert.equal((await call("viewer", "PUT", `/trips/${id}`, { notes: "ours" })).status, 200);
-  assert.deepEqual(await letThrough("viewer", [["POST", "/trips", { name: "Theirs", room_id: ids.room }]]), []);
+  assert.deepEqual(await letThrough("viewer", [
+    ["POST", "/trips", { name: "Theirs", room_id: ids.room }], ["PUT", `/trips/${added[0]}/room`, { room_id: ids.room }],
+  ]), []);
 });
 
-test("a cookie that can't be read is nobody's, not an error", async () => {
-  const res = await fetch(`${base}/api/trips`, { headers: { cookie: "theme=dark; sid=%zz" } });
-  assert.equal(res.status, 401);
+test("a cookie that can't be read is nobody's, not an error; another app's of the same name doesn't hide ours", async () => {
+  const status = async (cookie: string) => (await fetch(`${base}/api/trips`, { headers: { cookie } })).status;
+  for (const other of ["theme=dark; sid=%zz", "sid=s%3Aabc.def", "sid=", "my-sid=x"]) {
+    assert.equal(await status(other), 401, other);
+    for (const both of [`${other}; ${cookies.owner}`, `${cookies.owner}; ${other}`]) assert.equal(await status(both), 200, both);
+  }
 });
