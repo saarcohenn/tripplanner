@@ -14,6 +14,7 @@ import { AgodaMark, AirbnbMark, BookingMark, ExpediaMark, GoogleMark, Skyscanner
 import { fmtMoney } from "../currencies";
 import { emptied, saveField } from "../forms";
 import { approxNote, convert, fxDate, HomeTotal, notCounted, ratesUsed, rowHint, useRateBook } from "../fx";
+import { fmtDayLabel } from "../plan";
 
 const KINDS = ["flight", "stay", "train", "bus", "ferry", "car", "activity", "other"];
 const KIND_ICON: Record<string, typeof Plane> = {
@@ -237,9 +238,11 @@ export default function BookingsTab({ detail, refresh, homeCurrency }: {
             const agoda = agodaUrl(l);
             return (
               <tr key={l.id}>
-                <td dir="auto">
-                  <strong>{l.city}</strong>
-                  <div className="stay-dates hint">{l.arrive_date} → {l.depart_date}</div>
+                <td>
+                  <strong dir="auto">{l.city}</strong>
+                  {(l.arrive_date || l.depart_date) && <div className="stay-dates hint">
+                    {[l.arrive_date, l.depart_date].map((d) => (d ? fmtDayLabel(d) : "?")).join(" → ")}
+                  </div>}
                 </td>
                 <td className="stay-links">
                   {/* One cell rather than a column per provider — a fourth column would push

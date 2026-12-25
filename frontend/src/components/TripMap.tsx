@@ -10,6 +10,7 @@ import ConfirmPlanDialog, { PlanGateChoice } from "./ConfirmPlanDialog";
 import { lazyPage } from "../lazyPage";
 import { CATEGORY_COLORS } from "../mapColors";
 import { useKeyRefused, useMapLibrary } from "../mapLibrary";
+import { reloadApp } from "../planStore";
 import MapPart, { preloadMap, type MapParts } from "./MapPart";
 
 type Pending = { lat: number; lng: number; name: string; google_place_id?: string; photo_ref?: string };
@@ -301,7 +302,7 @@ export default function TripMap({
           <div className="alert icon-line">
             <TriangleAlert size={14} /> Google didn't accept the Maps key, so this is OpenStreetMap. Usually "Maps JavaScript API"
             isn't switched on for the key, or its billing or website limits block it. Whoever runs this server
-            can fix that; then reload the app.
+            can fix that; then reload the app. <button className="inline" onClick={reloadApp}>Reload</button>
           </div>
         )}
       </div>

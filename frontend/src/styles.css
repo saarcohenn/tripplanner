@@ -1494,8 +1494,12 @@ a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: f
 .chat-via { flex: 0 0 auto; font-size: 10px; color: var(--muted); font-style: italic; }
 .chat-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 13px; }
 .chat-items li { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; }
-/* A pasted link is one long word: it pushed the whole page sideways. */
-.chat-items .grow, .alert p, .item > .grow, .day-card > .hint { overflow-wrap: anywhere; }
+/* A pasted link, or a name without a space, is one long word: it pushed the page sideways, or what
+   stands beside it (a price, a button) off the edge. */
+.chat-items .grow, .alert, .advisor, .banner, .bcard-title, .item > .grow, .day-card > .hint, .plan-days > .hint,
+.tray-name, .pcard-body strong { overflow-wrap: anywhere; }
+/* But a button beside it would then break its label to one letter a line. */
+.alert button, .advisor button, .banner button { overflow-wrap: normal; }
 .chat-items .time { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 42px; font-weight: 600; font-size: 12px; }
 .chat-badge {
   margin-left: 6px; font-size: 10px; font-weight: 700; text-transform: uppercase;

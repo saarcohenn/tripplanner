@@ -543,10 +543,10 @@ export default function PlacesTab({ detail, refresh, gmapsKey, llmReady, generat
             <input
               dir="auto" placeholder={gmapsKey ? "Search Google Maps (English)…" : "Search OpenStreetMap, or type a name…"}
               value={form.name}
-              onChange={(e) => { setForm({ ...form, name: e.target.value }); setPicked(null); setShowNameHits(true); }}
+              onChange={(e) => { setForm({ ...form, name: e.target.value }); setPicked(null); setNameHitIdx(-1); setShowNameHits(true); }}
               onFocus={() => setShowNameHits(true)}
               onKeyDown={(e) => {
-                if (!showNameHits || nameHits.length === 0) return;
+                if (!showNameHits || nameSearching || nameHits.length === 0) return;
                 if (e.key === "ArrowDown") { e.preventDefault(); setNameHitIdx((i) => Math.min(i + 1, nameHits.length - 1)); }
                 else if (e.key === "ArrowUp") { e.preventDefault(); setNameHitIdx((i) => Math.max(i - 1, 0)); }
                 else if (e.key === "Enter" && nameHitIdx >= 0) { e.preventDefault(); pickNameHit(nameHits[nameHitIdx]); }
